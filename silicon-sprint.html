@@ -574,6 +574,7 @@ async function runStress(){
       if (!g) stress.gpuErr = "GPU load not started: " + gpuError;
       else { kernel = makeFmaKernel(g); await kernel.tune(); }
     }
+    if (!useCpu && !kernel) throw new Error(stress.gpuErr + " Nothing to stress, so the test was not started.");
     if (useCpu) meter = await startWorkers(threadCount(), "mix");
     if (kernel) gpuDone = kernel.pump((w, t) => { gpuWork += w; gpuLastT = t; }, () => gpuStop)
       .catch(e => { stress.gpuErr = "GPU load stopped: " + (gpuError || e.message); });
