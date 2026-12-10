@@ -513,7 +513,7 @@ async function runBench(which){
     killWorkers();
     $("benchStatus").textContent = e.message === "stopped" ? "Stopped." : "Error: " + e.message;
   }
-  if (reportedThreads && threadCount() < reportedThreads) notes.push(["info", `Multi-core used ${threadCount()} of ${reportedThreads} threads (your setting).`]);
+  if (plan.includes("multi") && saved.multi && reportedThreads && saved.multi.threads < reportedThreads) notes.push(["info", `Multi-core used ${saved.multi.threads} of ${reportedThreads} threads (your setting).`]);
   $("benchNotes").innerHTML = notes.map(([c,t]) => `<div class="note ${c}">${esc(t)}</div>`).join("");
   setBusy(null);
 }
