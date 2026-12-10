@@ -1,6 +1,6 @@
 # Silicon Sprint
 
-A CPU and GPU benchmark and stress test that runs in any modern browser, on Windows, Android, macOS, Linux and more. It is one self-contained HTML file, so it also works fully offline.
+A CPU and GPU benchmark and stress test that runs in any modern browser, on Windows, Android, macOS, Linux and more. Use it online, install it as an app, or download the single HTML file and run it fully offline.
 
 - **CPU single-core and multi-core:** whole-number maths, decimal maths and memory access, run on one thread and then on every thread.
 - **GPU:** compute speed (GFLOPS) and memory copy speed (GB/s), using WebGPU.
@@ -8,6 +8,8 @@ A CPU and GPU benchmark and stress test that runs in any modern browser, on Wind
 - **Results:** saved in your browser, with export and import so you can compare devices.
 
 ## Using it
+
+**Online:** open [noelchan127.github.io/silicon-sprint](https://noelchan127.github.io/silicon-sprint/). It's always the latest release. After your first visit it also works offline, and your browser can install it as an app (Chrome or Edge: the install icon in the address bar; Android: menu → Add to home screen; iPhone: Share → Add to Home Screen).
 
 **Offline:**
 
@@ -23,7 +25,7 @@ A browser can't read temperatures, clock speeds or power use, and it can't choos
 
 ## Releases
 
-The version number is in `VERSION` and in the page's `app-version` tag; they must match. Every push checks the page, and also opens it in a headless browser and runs a short benchmark, stress test and results import (`tests/smoke.mjs`). Releases are published only on request, by running the "Check and release" workflow manually. That run publishes release `vX.Y.Z` with the versioned file attached (notes from `.github/release-notes.md`) and puts the release's page on GitHub Pages.
+The version number is in `VERSION` and in the page's `app-version` tag; they must match. Every push checks the page, and also opens it in a headless browser and runs a short benchmark, stress test and results import (`tests/smoke.mjs`). Releases are published only on request, by running the "Check and release" workflow manually. That run publishes release `vX.Y.Z` with the versioned file attached (notes from `.github/release-notes.md`) and puts the release's page on GitHub Pages, together with the files in `web/` that make the online version work offline and installable.
 
 Dependabot checks monthly for newer versions of the GitHub Actions the workflow uses and opens a pull request when there is one.
 

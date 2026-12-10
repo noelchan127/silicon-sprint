@@ -5,7 +5,9 @@
 import { chromium } from "playwright-core";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
-import { writeFileSync, mkdtempSync } from "node:fs";
+import { writeFileSync, mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { createServer } from "node:http";
+import { extname, join, normalize } from "node:path";
 import { tmpdir } from "node:os";
 
 const page_url = pathToFileURL(resolve("silicon-sprint.html")).href;
@@ -78,6 +80,35 @@ try {
 
   check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
   check(requests.length === 0, "no network requests" + (requests.length ? ": " + requests.join(", ") : ""));
+
+  // Web version: serve the site the way GitHub Pages does (page as index.html plus web/*) under
+  // /silicon-sprint/, check it installs its offline copy, then reload with the network off.
+  const types = { ".html": "text/html", ".js": "text/javascript", ".webmanifest": "application/manifest+json", ".png": "image/png" };
+  const server = createServer((req, res) => {
+    let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    if (!path.startsWith("/silicon-sprint/")) { res.writeHead(404); return res.end(); }
+    path = path.slice("/silicon-sprint/".length) || "index.html";
+    const file = path === "index.html" ? resolve("silicon-sprint.html") : join(resolve("web"), normalize(path));
+    if (!file.startsWith(resolve("web")) && file !== resolve("silicon-sprint.html") || !existsSync(file)) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { "content-type": types[extname(file)] || "application/octet-stream" }); res.end(readFileSync(file));
+  });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  const site = `http://localhost:${server.address().port}/silicon-sprint/`;
+  const ctx = await browser.newContext();
+  const web = await ctx.newPage(); const webErrors = [];
+  web.on("pageerror", e => webErrors.push(String(e)));
+  try {
+    await web.goto(site);
+    const ready = await web.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    check(ready, "web version installs its offline copy");
+    const manifestOk = await web.evaluate(async () => { const l = document.querySelector('link[rel=manifest]'); return !!l && (await (await fetch(l.href)).json()).name === "Silicon Sprint"; });
+    check(manifestOk, "web version has an app manifest");
+    await web.reload(); await web.waitForTimeout(500);   // make sure the page is controlled and cached
+    await ctx.setOffline(true);
+    await web.reload();
+    check((await web.title()).startsWith("Silicon Sprint") && await web.isVisible("#runAll"), "web version opens with the network off");
+    check(webErrors.length === 0, "no page errors in the web version" + (webErrors.length ? ": " + webErrors.join(" | ") : ""));
+  } finally { await ctx.close(); server.close(); }
 } catch (e) {
   failures.push("crashed: " + e.message); console.log("FAIL crashed: " + e.message);
 } finally {

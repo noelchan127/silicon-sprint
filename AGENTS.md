@@ -10,6 +10,7 @@ Read this first, whichever AI tool you are (Claude, Codex, Gemini, etc.). `CLAUD
 ## What it is
 - One self-contained page, `silicon-sprint.html`: CPU single/multi-core benchmark, WebGPU compute and memory-copy benchmark, and a CPU/GPU stress test with a live throttling graph. No build step.
 - It must run fully offline when opened from disk (file://). It must never load anything from the internet or use network APIs (fetch, XMLHttpRequest, WebSocket, etc.). Links to the repo and the GitHub Pages site are allowed.
+- Web version: GitHub Pages serves the latest release's page as `index.html` plus everything in `web/` (offline service worker `sw.js`, `manifest.webmanifest`, icons). The page adds the manifest and registers the service worker only over https or localhost, so the downloaded file is unaffected. `sw.js` is the one place allowed to use `fetch`, and only for same-origin requests within `/silicon-sprint/`; it must only touch caches named `silicon-sprint-*`, because the owner's other apps share the noelchan127.github.io origin. Bump `CACHE` in `sw.js` if you change which files it stores. The favicon is an inline SVG in the page; the PNG icons were rendered from the same design.
 - CPU work runs in Web Workers created from a Blob URL (works from file://). Workers report a running count plus their own timestamp; rates are computed per worker between snapshots. Don't go back to counting messages on the main thread: that skews results at the window edges.
 - GPU work keeps two batches queued (`pump`) so the GPU never idles; dispatches are tuned to about 30 ms to stay well under Windows driver timeouts. Create the GPU device only when a GPU test starts.
 - Scores: about 1000 per CPU test = one core of the reference machine (`SCALE` constants). Changing workloads or `SCALE` breaks comparison with older results: note it in the release notes.
@@ -19,16 +20,16 @@ Read this first, whichever AI tool you are (Claude, Codex, Gemini, etc.). `CLAUD
 
 ## Making a change
 1. Edit `silicon-sprint.html`.
-2. Check it the way CI does (`.github/workflows/release.yml`): the "check" job (no external `src`/`href`/`url()`/`@import`, no network APIs, inline script passes `node --check`) and the "smoke" job, a browser test that opens the page from file:// in headless Chrome and runs a quick benchmark, stress test and a doctored results import. Run it with `npm install --no-save playwright-core@1.65.2 && node tests/smoke.mjs` (set `CHROME_PATH` if Chrome isn't at `/usr/bin/google-chrome`). When you add a feature or fix a bug, add a check for it to `tests/smoke.mjs`.
+2. Check it the way CI does (`.github/workflows/release.yml`): the "check" job (no external `src`/`href`/`url()`/`@import`, no network APIs, inline script passes `node --check`) and the "smoke" job, a browser test that opens the page from file:// in headless Chrome and runs a quick benchmark, stress test and a doctored results import, then serves it like GitHub Pages and checks it reloads with the network off. Run it with `npm install --no-save playwright-core@1.65.2 && node tests/smoke.mjs` (set `CHROME_PATH` if Chrome isn't at `/usr/bin/google-chrome`). When you add a feature or fix a bug, add a check for it to `tests/smoke.mjs`.
 3. **Don't change the version** for ordinary changes. Note them in `.github/release-notes.md` for the next release.
 4. Push to `main`. Pushes only run checks; they never release.
 
 ## Releasing (only when the owner explicitly says so)
 - Bump the version in all five places, which CI checks match: `VERSION`, the `<meta name="app-version">` tag, the header (`>vX.Y.Z<`), the About section (`>X.Y.Z<`), and `.github/release-notes.md` (must mention the version).
-- Push to `main`, then run the "Check and release" workflow manually on `main` with **release** ticked (`gh api repos/noelchan127/silicon-sprint/actions/workflows/release.yml/dispatches -f ref=main -f 'inputs[release]=true'`). It publishes release `v<VERSION>` (asset `silicon-sprint-v<VERSION>.html`) if it doesn't exist yet, then puts that release's page on GitHub Pages.
+- Push to `main`, then run the "Check and release" workflow manually on `main` with **release** ticked (`gh api repos/noelchan127/silicon-sprint/actions/workflows/release.yml/dispatches -f ref=main -f 'inputs[release]=true'`). It publishes release `v<VERSION>` (asset `silicon-sprint-v<VERSION>.html`) if it doesn't exist yet, then puts that release's page and the `web/` files from the release's commit on GitHub Pages at https://noelchan127.github.io/silicon-sprint/.
 - Agent sessions can't push tags or use the releases API; the workflow does both.
 - Check the run succeeded and the release has the file, then tell the owner.
 
 ## Gotchas
 - Use `gh api` (REST) rather than GraphQL `gh` commands, which may be blocked in agent sessions.
-- GitHub Pages must be set to "GitHub Actions" as its source (Settings → Pages) before the first release.
+- GitHub Pages is set to "GitHub Actions" as its source (Settings → Pages). Leave it that way.

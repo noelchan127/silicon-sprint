@@ -4,8 +4,9 @@ name: Check and release
 # - Releasing is manual: run this workflow from the Actions tab (Run workflow) with "release" ticked.
 #   It publishes release v<VERSION> with the page attached as silicon-sprint-v<VERSION>.html,
 #   if that release doesn't exist yet.
-# - A manual run also puts the latest release's page on GitHub Pages, so the website
-#   always matches the newest release, never unreleased changes.
+# - A manual run also puts the latest release's page on GitHub Pages as index.html, with the web
+#   files from web/ (offline service worker, app manifest, icons), so the website always matches
+#   the newest release, never unreleased changes.
 on:
   push:
     branches: ['**']
@@ -110,14 +111,24 @@ jobs:
       group: pages
       cancel-in-progress: false
     steps:
-      - name: Get the latest release's page
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Build the site from the latest release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'silicon-sprint-v*.html' --dir dl
-          ls dl
-          [ "$(ls dl | wc -l)" = 1 ] || { echo "::error::expected exactly one page in the latest release"; exit 1; }
-          mkdir site && cp dl/*.html site/index.html
+          # The page is the latest release's file; the web files (offline service worker, app
+          # manifest, icons) come from the same release's commit, so the site never mixes versions.
+          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          echo "Latest release: $tag"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'silicon-sprint-v*.html' --dir dl
+          [ "$(ls dl | wc -l)" = 1 ] || { echo "::error::expected exactly one page in the release"; exit 1; }
+          git checkout --quiet "$tag"
+          mkdir site && cp dl/*.html site/index.html && cp web/* site/
+          ls -la site
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
