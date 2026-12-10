@@ -383,7 +383,8 @@ async function makeFmaKernel(g){
   async function dispatch(){ const t0 = performance.now(); const r = await submit(); return { ms: r.t - t0, flops: r.flops }; }
   // Tune iterations so one dispatch takes ~30 ms (short enough to avoid driver timeouts).
   async function tune(){
-    setIters(16); await dispatch(); await dispatch();
+    const check = () => { if (stopFlag) throw new Error("stopped"); };
+    setIters(16); await dispatch(); check(); await dispatch();
     let n = 16;
     for (let k=0; k<12; k++){
       if (stopFlag) throw new Error("stopped");
@@ -392,6 +393,7 @@ async function makeFmaKernel(g){
       n = Math.min(1<<20, Math.max(n*2, Math.round(n * 30 / Math.max(r.ms, 0.5))));
       setIters(n);
     }
+    check();
     const r = await dispatch();
     if (r.ms > 60) { n = Math.max(16, Math.round(n * 30 / r.ms)); setIters(n); }
     return n;
@@ -574,7 +576,8 @@ function stressSummary(final){
     }
   };
   evalArr(stress.cpu, "CPU"); evalArr(stress.gpu, "GPU");
-  if (final && (stress.cpu.length || stress.gpu.length) < 45) notes.push(["info", "Run for at least a minute to judge throttling."]);
+  const ran = Math.max(stress.cpu.length, stress.gpu.length);
+  if (final && ran > 0 && ran < 45) notes.push(["info", "Run for at least a minute to judge throttling."]);
   if (stress.gpuErr) notes.push(["bad", stress.gpuErr]);
   if (stress.hidden) notes.push(["bad", "The tab was hidden during the test, so drops in the graph may be caused by the browser, not the device."]);
   $("stressGrid").innerHTML = h;
@@ -601,9 +604,17 @@ async function runStress(){
       $("stressStatus").textContent = "Starting GPU…";
       const g = await initGpu();
       if (!g) stress.gpuErr = "GPU load not started: " + gpuError;
-      else { kernel = await makeFmaKernel(g); await kernel.tune(); }
+      else {
+        try { kernel = await makeFmaKernel(g); await kernel.tune(); }
+        catch(e) {
+          if (e.message === "stopped") throw e;
+          if (kernel) try { kernel.destroy(); } catch(_) {}
+          kernel = null; stress.gpuErr = "GPU load not started: " + e.message + ".";
+        }
+      }
     }
     if (!useCpu && !kernel) throw new Error(stress.gpuErr + " Nothing to stress, so the test was not started.");
+    if (useGpu && !kernel) $("stressStatus").textContent = "GPU unavailable; running the CPU part only…";
     if (useCpu) meter = await startWorkers(threadCount(), "mix");
     if (kernel) gpuDone = kernel.pump((w, t) => { gpuWork += w; gpuLastT = t; }, () => gpuStop)
       .catch(e => { stress.gpuErr = "GPU load stopped: " + (gpuError || e.message); });
@@ -686,7 +697,7 @@ function cleanResult(r){
 function allResults(){ const s = store.get("results", null); return Array.isArray(s) ? s.map(cleanResult).filter(Boolean) : memResults; }
 function resultLine(r){
   const f = x => x == null ? "–" : Math.round(x).toLocaleString();
-  if (r.type === "benchmark") { const a = []; if (r.single) a.push("Single " + f(r.single.score)); if (r.multi) a.push(`Multi ${f(r.multi.score)} (${r.multi.threads} thr)`); if (r.gpu) a.push(`GPU ${f(r.gpu.gflops)} GFLOPS, ${r.gpu.gbps.toFixed(1)} GB/s`); return a.join(" · "); }
+  if (r.type === "benchmark") { const a = []; if (r.single) a.push("Single " + f(r.single.score)); if (r.multi) a.push(`Multi ${f(r.multi.score)}` + (r.multi.threads ? ` (${r.multi.threads} thr)` : "")); if (r.gpu) a.push(`GPU ${f(r.gpu.gflops)} GFLOPS, ${r.gpu.gbps.toFixed(1)} GB/s`); return a.join(" · "); }
   if (r.type === "stress") return `${({cpu:"CPU", gpu:"GPU", both:"CPU + GPU"})[r.stress.what]} for ${fmtTime(r.stress.secs)}` + (r.stress.cpuEnd != null ? ` · CPU ended at ${r.stress.cpuEnd}%` : "") + (r.stress.gpuEnd != null ? ` · GPU ended at ${r.stress.gpuEnd}%` : "");
   return "";
 }
