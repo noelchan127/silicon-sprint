@@ -15,6 +15,7 @@ Read this first, whichever AI tool you are (Claude, Codex, Gemini, etc.). `CLAUD
 - Scores: about 1000 per CPU test = one core of the reference machine (`SCALE` constants). Changing workloads or `SCALE` breaks comparison with older results: note it in the release notes.
 - A per-core-type (P/E/LP-E) "core scan" was tried and removed because a web page can't control which core runs a thread, so results were unreliable. Don't re-add it without a native helper.
 - Browser storage keys use the prefix `ocgb_` (from the old name). Keep it, or saved results are lost.
+- Saved and imported results go through `cleanResult`, which rebuilds each record from known fields. Anything shown in the Results table must come from a cleaned record and go through `esc`; if you add a field to results, add it to `cleanResult` too. The page may be served from the shared noelchan127.github.io origin, so treat imported files as untrusted.
 
 ## Making a change
 1. Edit `silicon-sprint.html`.
