@@ -666,7 +666,7 @@ $("runStress").onclick = runStress;
 $("stopStress").onclick = () => { stopFlag = true; };
 
 /* ---------- RESULTS ---------- */
-function deviceSummary(){ const p = platformText(); return { name: $("devName").value.trim() || "", os: p.os, browser: p.browser, threads: reportedThreads, gpu: gpu ? gpuName(gpu) : "" }; }
+function deviceSummary(){ const p = platformText(); return { name: $("devName").value.trim() || "", os: p.os, browser: p.browser, threads: reportedThreads, gpu: gpu ? gpuName(gpu) : (/^(Checking|WebGPU not available)/.test(gpuInfoText) ? "" : gpuInfoText) }; }
 function saveResult(r){
   r.date = new Date().toISOString(); r.device = deviceSummary(); r.version = VERSION;
   const all = store.get("results", []); all.unshift(r); if (all.length > 300) all.length = 300;
@@ -712,7 +712,7 @@ function renderResults(){
   const typeName = {benchmark:"Benchmark", stress:"Stress test"};
   $("resTable").innerHTML = `<tr><th>Date</th><th>Device</th><th>Test</th><th>Result</th><th></th></tr>` + all.map((r,i) => `<tr>
     <td class="small">${esc(new Date(r.date).toLocaleString())}</td>
-    <td class="small">${esc(r.device.name || "(unnamed)")}<br><span class="muted">${esc(r.device.os)} · ${esc(r.device.browser)}${r.device.threads ? " · " + esc(r.device.threads) + " thr" : ""}</span></td>
+    <td class="small">${esc(r.device.name || "(unnamed)")}<br><span class="muted">${esc(r.device.os)} · ${esc(r.device.browser)}${r.device.threads ? " · " + esc(r.device.threads) + " thr" : ""}${r.device.gpu ? "<br>" + esc(r.device.gpu) : ""}</span></td>
     <td class="small">${esc(typeName[r.type] || "")}${r.hidden ? '<br><span style="color:var(--bad)">tab was hidden</span>' : ""}</td>
     <td class="num small">${esc(resultLine(r))}</td>
     <td><button class="btn small" data-del="${i}" title="Delete this result">✕</button></td></tr>`).join("");
