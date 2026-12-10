@@ -202,7 +202,7 @@ function setBusy(kind){
   busy = kind; hiddenDuringRun = false; $("hiddenWarn").style.display = "none";
   ["runAll","runSingle","runMulti","runGpu","runStress"].forEach(id => $(id).disabled = !!kind);
   $("stopBench").disabled = kind !== "bench"; $("stopStress").disabled = kind !== "stress";
-  $("threads").disabled = !!kind;
+  ["threads","benchLen","stressWhat","stressDur"].forEach(id => $(id).disabled = !!kind);
   if (kind) requestWakeLock(); else releaseWakeLock();
 }
 let wakeLock = null;
@@ -447,7 +447,8 @@ function renderScores(){
   h += box("GPU memory copy", s.gpu ? s.gpu.gbps.toFixed(1) : "–", s.gpu ? "GB/s" : "");
   $("scoreGrid").innerHTML = h;
 }
-function benchLens(){ return $("benchLen").value === "quick" ? {warm:700, meas:2500, gpu:3000} : {warm:1200, meas:5000, gpu:6000}; }
+let runLens = null;   // fixed at the start of each run so every stage uses the same length
+function benchLens(){ return runLens || ($("benchLen").value === "quick" ? {warm:700, meas:2500, gpu:3000} : {warm:1200, meas:5000, gpu:6000}); }
 
 async function benchCpu(kind, progBase, progSpan){
   const L = benchLens();
@@ -487,6 +488,7 @@ async function benchGpu(progBase, progSpan){
 
 async function runBench(which){
   setBusy("bench"); stopFlag = false; $("benchNotes").innerHTML = "";
+  runLens = null; runLens = benchLens();
   const plan = which === "all" ? ["single","multi","gpu"] : [which];
   const span = 1/plan.length;
   const notes = [];
@@ -515,6 +517,7 @@ async function runBench(which){
   }
   if (plan.includes("multi") && saved.multi && reportedThreads && saved.multi.threads < reportedThreads) notes.push(["info", `Multi-core used ${saved.multi.threads} of ${reportedThreads} threads (your setting).`]);
   $("benchNotes").innerHTML = notes.map(([c,t]) => `<div class="note ${c}">${esc(t)}</div>`).join("");
+  runLens = null;
   setBusy(null);
 }
 $("runAll").onclick = () => runBench("all");
