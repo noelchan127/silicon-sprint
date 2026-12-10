@@ -132,6 +132,7 @@ a{color:var(--accent)}
       <button class="btn danger" id="clearRes">Delete all</button>
       <span class="small muted" id="resMsg"></span>
     </div>
+    <div id="storageWarn" class="note bad" style="display:none">This browser isn't letting the page save anything (private browsing or a strict setting), so results will be lost when you close this tab. Use <b>Export file</b> to keep them.</div>
     <div style="overflow-x:auto;margin-top:12px"><table id="resTable"></table></div>
   </div>
 </section>
@@ -172,8 +173,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 /* ---------- storage (may be unavailable) ---------- */
 const store = {
   get(k, d){ try{ const v = localStorage.getItem("ocgb_"+k); return v===null ? d : JSON.parse(v); }catch(e){ return d; } },
-  set(k, v){ try{ localStorage.setItem("ocgb_"+k, JSON.stringify(v)); return true; }catch(e){ return false; } }
+  set(k, v){ try{ localStorage.setItem("ocgb_"+k, JSON.stringify(v)); return true; }catch(e){ showStorageWarn(); return false; } }
 };
+function showStorageWarn(){ const el = document.getElementById("storageWarn"); if (el) el.style.display = "block"; }
+(() => { try { localStorage.setItem("ocgb_probe", "1"); localStorage.removeItem("ocgb_probe"); } catch(e) { showStorageWarn(); } })();
+// Ask before closing or reloading the tab while a test is running, so a long stress test isn't lost by accident.
+window.addEventListener("beforeunload", e => { if (busy) { e.preventDefault(); e.returnValue = ""; } });
 
 /* ---------- theme & tabs ---------- */
 document.documentElement.dataset.theme = store.get("theme","dark");
