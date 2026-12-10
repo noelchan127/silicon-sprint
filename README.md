@@ -23,7 +23,7 @@ A browser can't read temperatures, clock speeds or power use, and it can't choos
 
 ## Releases
 
-The version number is in `VERSION` and in the page's `app-version` tag; they must match. Every push checks the page. Releases are published only on request, by running the "Check and release" workflow manually. That run publishes release `vX.Y.Z` with the versioned file attached (notes from `.github/release-notes.md`) and puts the release's page on GitHub Pages.
+The version number is in `VERSION` and in the page's `app-version` tag; they must match. Every push checks the page, and also opens it in a headless browser and runs a short benchmark, stress test and results import (`tests/smoke.mjs`). Releases are published only on request, by running the "Check and release" workflow manually. That run publishes release `vX.Y.Z` with the versioned file attached (notes from `.github/release-notes.md`) and puts the release's page on GitHub Pages.
 
 Dependabot checks monthly for newer versions of the GitHub Actions the workflow uses and opens a pull request when there is one.
 

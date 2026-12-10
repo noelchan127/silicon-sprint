@@ -19,7 +19,7 @@ Read this first, whichever AI tool you are (Claude, Codex, Gemini, etc.). `CLAUD
 
 ## Making a change
 1. Edit `silicon-sprint.html`.
-2. Check it the way CI does (`.github/workflows/release.yml`, "check" job): no external `src`/`href`/`url()`/`@import`, no network APIs, and the inline script passes `node --check`. Open it from file:// in headless Chrome and run the tests (for WebGPU in headless Chrome: `--enable-unsafe-webgpu --use-angle=swiftshader --use-webgpu-adapter=swiftshader`).
+2. Check it the way CI does (`.github/workflows/release.yml`): the "check" job (no external `src`/`href`/`url()`/`@import`, no network APIs, inline script passes `node --check`) and the "smoke" job, a browser test that opens the page from file:// in headless Chrome and runs a quick benchmark, stress test and a doctored results import. Run it with `npm install --no-save playwright-core@1.65.2 && node tests/smoke.mjs` (set `CHROME_PATH` if Chrome isn't at `/usr/bin/google-chrome`). When you add a feature or fix a bug, add a check for it to `tests/smoke.mjs`.
 3. **Don't change the version** for ordinary changes. Note them in `.github/release-notes.md` for the next release.
 4. Push to `main`. Pushes only run checks; they never release.
 

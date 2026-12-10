@@ -53,8 +53,26 @@ jobs:
           [ -z "$net" ] || { echo "::error::script references network APIs: $net"; exit 1; }
           node --check page.js
 
+  smoke:
+    # Opens the page from disk in headless Chrome and runs a quick benchmark, stress test and
+    # results import, failing on any page error or network request (tests/smoke.mjs).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the browser smoke test
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          google-chrome --version
+          npm install --no-save --no-audit --no-fund playwright-core@1.65.2
+          node tests/smoke.mjs
+
   release:
-    needs: check
+    needs: [check, smoke]
     if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
