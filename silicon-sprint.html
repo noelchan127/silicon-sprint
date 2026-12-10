@@ -128,7 +128,7 @@ a{color:var(--accent)}
     <div class="row">
       <button class="btn" id="copyRes">Copy as text</button>
       <button class="btn" id="exportRes">Export file</button>
-      <label class="btn" style="display:inline-block">Import file<input type="file" id="importRes" accept=".json,application/json" hidden></label>
+      <button class="btn" id="importBtn">Import file</button><input type="file" id="importRes" accept=".json,application/json" hidden>
       <button class="btn danger" id="clearRes">Delete all</button>
       <span class="small muted" id="resMsg"></span>
     </div>
@@ -181,7 +181,7 @@ function showStorageWarn(){ const el = document.getElementById("storageWarn"); i
 window.addEventListener("beforeunload", e => { if (busy) { e.preventDefault(); e.returnValue = ""; } });
 
 /* ---------- theme & tabs ---------- */
-document.documentElement.dataset.theme = store.get("theme","dark");
+document.documentElement.dataset.theme = store.get("theme", null) || ((window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark");
 $("themeBtn").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; store.set("theme", t); redrawAll(); };
 document.querySelectorAll("#nav button[data-tab]").forEach(b => b.onclick = () => {
   document.querySelectorAll("#nav button[data-tab]").forEach(x => x.classList.toggle("active", x===b));
@@ -228,7 +228,7 @@ $("threads").onchange = () => { let v = Math.max(1, Math.min(256, parseInt($("th
 $("threadsHint").textContent = reportedThreads ? `Browser reports ${reportedThreads} threads. Change this only if you know it is wrong.` : "Browser did not report a thread count; set it to your device's thread count.";
 $("devName").value = store.get("devName", "");
 $("devName").oninput = () => store.set("devName", $("devName").value.trim());
-const threadCount = () => Math.max(1, parseInt($("threads").value)||1);
+const threadCount = () => Math.min(256, Math.max(1, parseInt($("threads").value)||1));
 
 function platformText(){
   const ua = navigator.userAgent;
@@ -729,6 +729,7 @@ $("exportRes").onclick = () => {
   const blob = new Blob([JSON.stringify({ app:"silicon-sprint", version: VERSION, results: allResults() }, null, 2)], {type:"application/json"});
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "silicon-sprint-results-" + new Date().toISOString().slice(0,10) + ".json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
+$("importBtn").onclick = () => $("importRes").click();
 $("importRes").onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   try {
