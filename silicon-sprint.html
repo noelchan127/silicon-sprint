@@ -221,9 +221,10 @@ const threadCount = () => Math.max(1, parseInt($("threads").value)||1);
 function platformText(){
   const ua = navigator.userAgent;
   let os = /Windows/.test(ua) ? "Windows" : /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS / iPadOS" : /Mac OS X/.test(ua) ? "macOS" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "Unknown";
-  let br = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Unknown";
-  const m = ua.match(/(Edg|OPR|Firefox|Chrome|Version)\/(\d+)/);
-  return { os, browser: br + (m ? " " + m[2] : "") };
+  // Check the most specific browsers first; Edge and Opera also include a "Chrome/" token.
+  const browsers = [["Edge", /Edg\/(\d+)/], ["Opera", /OPR\/(\d+)/], ["Firefox", /Firefox\/(\d+)/], ["Chrome", /Chrome\/(\d+)/], ["Safari", /Version\/(\d+).*Safari\//]];
+  const hit = browsers.find(([, re]) => re.test(ua));
+  return { os, browser: hit ? hit[0] + " " + ua.match(hit[1])[1] : (/Safari\//.test(ua) ? "Safari" : "Unknown") };
 }
 let gpuInfoText = "Checking…";
 function renderDevInfo(){
