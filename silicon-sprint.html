@@ -541,7 +541,11 @@ function setupCanvas(c){
   if (c.width !== Math.round(w*dpr) || c.height !== Math.round(h*dpr)) { c.width = Math.round(w*dpr); c.height = Math.round(h*dpr); }
   const ctx = c.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,w,h); return ctx;
 }
-function baseline(arr){ const f = arr.slice(2, 17); return f.length ? f.reduce((a,b)=>a+b,0)/f.length : 0; }
+// Starting speed: average of seconds 2–17 (skipping warm-up); shorter runs use their first half.
+const avg = a => a.length ? a.reduce((x,y)=>x+y,0)/a.length : 0;
+function baseline(arr){ return avg(arr.slice(2, Math.min(17, Math.max(4, Math.floor(arr.length/2))))); }
+// Speed at the end as a % of the start: last 15 s (or the last third of a short run). Needs 10 s of data.
+function endPct(arr){ const b = baseline(arr); if (!b || arr.length < 10) return null; return avg(arr.slice(-Math.min(15, Math.max(3, Math.floor(arr.length/3))))) / b * 100; }
 function drawStress(){
   const c = $("stressChart"); if (!c.offsetWidth) return;
   const ctx = setupCanvas(c); const W = c.offsetWidth, H = c.offsetHeight, padL = 44, padB = 24, padT = 10;
@@ -562,8 +566,7 @@ function stressSummary(final){
   let h = box("Elapsed", fmtTime(stress.cpu.length || stress.gpu.length), stress.dur ? "of " + fmtTime(stress.dur) : "until stopped");
   const notes = [];
   const evalArr = (arr, name) => {
-    const b = baseline(arr); if (!b || arr.length < 20) return;
-    const last = arr.slice(-15); const now = last.reduce((a,x)=>a+x,0)/last.length; const pct = now/b*100;
+    const b = baseline(arr), pct = endPct(arr); if (pct == null) return;
     const minV = Math.min(...arr.slice(2)) / b * 100;
     h += box(name + " now", Math.round(pct) + "%", "lowest " + Math.round(minV) + "% of start");
     if (final && arr.length >= 45) {
@@ -640,7 +643,7 @@ async function runStress(){
   drawStress(); stressSummary(true);
   const secs = Math.max(stress.cpu.length, stress.gpu.length);
   if (secs >= 10) {
-    const pct = a => { const b = baseline(a); if (!b || a.length < 20) return null; const l = a.slice(-15); return Math.round(l.reduce((x,y)=>x+y,0)/l.length/b*100); };
+    const pct = a => { const p = endPct(a); return p == null ? null : Math.round(p); };
     saveResult({ type:"stress", stress: { what, secs, cpuEnd: pct(stress.cpu), gpuEnd: pct(stress.gpu), cpuStart: Math.round(baseline(stress.cpu))||null, gpuStart: Math.round(baseline(stress.gpu))||null }, hidden: stress.hidden || undefined });
   }
   setBusy(null);
@@ -686,7 +689,7 @@ function allResults(){ const s = store.get("results", null); return Array.isArra
 function resultLine(r){
   const f = x => x == null ? "–" : Math.round(x).toLocaleString();
   if (r.type === "benchmark") { const a = []; if (r.single) a.push("Single " + f(r.single.score)); if (r.multi) a.push(`Multi ${f(r.multi.score)} (${r.multi.threads} thr)`); if (r.gpu) a.push(`GPU ${f(r.gpu.gflops)} GFLOPS, ${r.gpu.gbps.toFixed(1)} GB/s`); return a.join(" · "); }
-  if (r.type === "stress") return `${r.stress.what.toUpperCase()} for ${fmtTime(r.stress.secs)}` + (r.stress.cpuEnd != null ? ` · CPU ended at ${r.stress.cpuEnd}%` : "") + (r.stress.gpuEnd != null ? ` · GPU ended at ${r.stress.gpuEnd}%` : "");
+  if (r.type === "stress") return `${({cpu:"CPU", gpu:"GPU", both:"CPU + GPU"})[r.stress.what]} for ${fmtTime(r.stress.secs)}` + (r.stress.cpuEnd != null ? ` · CPU ended at ${r.stress.cpuEnd}%` : "") + (r.stress.gpuEnd != null ? ` · GPU ended at ${r.stress.gpuEnd}%` : "");
   return "";
 }
 function renderResults(){
