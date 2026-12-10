@@ -1,0 +1,33 @@
+# Silicon Sprint: notes for AI agents
+
+Read this first, whichever AI tool you are (Claude, Codex, Gemini, etc.). `CLAUDE.md` and `GEMINI.md` only point here. Keep it up to date when how the repo is built, tested or released changes. `README.md` is for people.
+
+## Working with the owner
+- The owner reviews results, not code. Make the changes, test them, push them and report back in plain language; don't ask him to run commands, edit files, merge or tag.
+- Several AIs may work on this repo and review each other. Keep commits small and clearly described.
+- Commit as `Noel Chan <noelchan127@users.noreply.github.com>`, plus any attribution trailer your tool requires.
+
+## What it is
+- One self-contained page, `silicon-sprint.html`: CPU single/multi-core benchmark, WebGPU compute and memory-copy benchmark, and a CPU/GPU stress test with a live throttling graph. No build step.
+- It must run fully offline when opened from disk (file://). It must never load anything from the internet or use network APIs (fetch, XMLHttpRequest, WebSocket, etc.). Links to the repo and the GitHub Pages site are allowed.
+- CPU work runs in Web Workers created from a Blob URL (works from file://). Workers report a running count plus their own timestamp; rates are computed per worker between snapshots. Don't go back to counting messages on the main thread: that skews results at the window edges.
+- GPU work keeps two batches queued (`pump`) so the GPU never idles; dispatches are tuned to about 30 ms to stay well under Windows driver timeouts. Create the GPU device only when a GPU test starts.
+- Scores: about 1000 per CPU test = one core of the reference machine (`SCALE` constants). Changing workloads or `SCALE` breaks comparison with older results: note it in the release notes.
+- A per-core-type (P/E/LP-E) "core scan" was tried and removed because a web page can't control which core runs a thread, so results were unreliable. Don't re-add it without a native helper.
+- Browser storage keys use the prefix `ocgb_` (from the old name). Keep it, or saved results are lost.
+
+## Making a change
+1. Edit `silicon-sprint.html`.
+2. Check it the way CI does (`.github/workflows/release.yml`, "check" job): no external `src`/`href`/`url()`/`@import`, no network APIs, and the inline script passes `node --check`. Open it from file:// in headless Chrome and run the tests (for WebGPU in headless Chrome: `--enable-unsafe-webgpu --use-angle=swiftshader --use-webgpu-adapter=swiftshader`).
+3. **Don't change the version** for ordinary changes. Note them in `.github/release-notes.md` for the next release.
+4. Push to `main`. Pushes only run checks; they never release.
+
+## Releasing (only when the owner explicitly says so)
+- Bump the version in all five places, which CI checks match: `VERSION`, the `<meta name="app-version">` tag, the header (`>vX.Y.Z<`), the About section (`>X.Y.Z<`), and `.github/release-notes.md` (must mention the version).
+- Push to `main`, then run the "Check and release" workflow manually on `main` with **release** ticked (`gh api repos/noelchan127/silicon-sprint/actions/workflows/release.yml/dispatches -f ref=main -f 'inputs[release]=true'`). It publishes release `v<VERSION>` (asset `silicon-sprint-v<VERSION>.html`) if it doesn't exist yet, then puts that release's page on GitHub Pages.
+- Agent sessions can't push tags or use the releases API; the workflow does both.
+- Check the run succeeded and the release has the file, then tell the owner.
+
+## Gotchas
+- Use `gh api` (REST) rather than GraphQL `gh` commands, which may be blocked in agent sessions.
+- GitHub Pages must be set to "GitHub Actions" as its source (Settings → Pages) before the first release.

@@ -1,0 +1,36 @@
+# Silicon Sprint
+
+A CPU and GPU benchmark and stress test that runs in any modern browser, on Windows, Android, macOS, Linux and more. It is one self-contained HTML file, so it also works fully offline.
+
+- **CPU single-core and multi-core:** whole-number maths, decimal maths and memory access, run on one thread and then on every thread.
+- **GPU:** compute speed (GFLOPS) and memory copy speed (GB/s), using WebGPU.
+- **Stress test:** runs the CPU, the GPU or both flat out for 1 to 60 minutes, with a live graph that shows when the device slows itself down because of heat or power limits (throttling).
+- **Results:** saved in your browser, with export and import so you can compare devices.
+
+## Using it
+
+**Offline:**
+
+1. Download `silicon-sprint-vX.Y.Z.html` from the latest release.
+2. Double-click it to open it in your browser. Chrome or Edge are recommended.
+3. Close other apps, plug in laptops and phones, keep the tab visible, and press **Run all**.
+
+Scores are relative to this tool only (higher is better). Compare devices using the same browser.
+
+## Limits of a web page
+
+A browser can't read temperatures, clock speeds or power use, and it can't choose which core runs a test. Browser code also runs slower than native programs, so the scores don't match tools like Cinebench or Geekbench. On laptops with two graphics chips, the browser may use the built-in one; the Benchmark page shows which GPU was used.
+
+## Releases
+
+The version number is in `VERSION` and in the page's `app-version` tag; they must match. Every push checks the page. Releases are published only on request, by running the "Check and release" workflow manually. That run publishes release `vX.Y.Z` with the versioned file attached (notes from `.github/release-notes.md`) and puts the release's page on GitHub Pages.
+
+Dependabot checks monthly for newer versions of the GitHub Actions the workflow uses and opens a pull request when there is one.
+
+## Reporting a problem
+
+Open an issue on this repository. To report a security problem privately, use **Security → Report a vulnerability**; see [SECURITY.md](SECURITY.md).
+
+## Licence
+
+Copyright © 2026 Noel Chan. Silicon Sprint is free software: you can share and modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE). It comes with no warranty.

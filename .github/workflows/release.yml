@@ -1,0 +1,109 @@
+name: Check and release
+
+# - Every push and pull request checks the page.
+# - Releasing is manual: run this workflow from the Actions tab (Run workflow) with "release" ticked.
+#   It publishes release v<VERSION> with the page attached as silicon-sprint-v<VERSION>.html,
+#   if that release doesn't exist yet.
+# - A manual run also puts the latest release's page on GitHub Pages, so the website
+#   always matches the newest release, never unreleased changes.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Publish release v<VERSION> and update the website
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check version numbers match
+        id: ver
+        run: |
+          v="$(tr -d '[:space:]' < VERSION)"
+          page="$(grep -oP '<meta name="app-version" content="\K[^"]+' silicon-sprint.html)"
+          echo "VERSION $v, page $page"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION must look like 1.2.3"; exit 1; }
+          [ "$v" = "$page" ] || { echo "::error::VERSION ($v) and the page's app-version ($page) differ"; exit 1; }
+          grep -qF ">v$v<" silicon-sprint.html || { echo "::error::header still shows an old version"; exit 1; }
+          grep -qF ">$v<" silicon-sprint.html || { echo "::error::About still shows an old version"; exit 1; }
+          grep -qF "$v" .github/release-notes.md || { echo "::error::.github/release-notes.md doesn't mention $v"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Check the page works offline and its script parses
+        run: |
+          ext="$(grep -oE "(src|href)=[\"'](https?:)?//[^\"']+[\"']|url\([\"']?(https?:)?//[^)]+\)|@import\b" silicon-sprint.html | grep -vE '^href="https://(github\.com/noelchan127(/|")|noelchan127\.github\.io(/|"))' || true)"
+          [ -z "$ext" ] || { echo "::error::page loads something from the internet:"; echo "$ext"; exit 1; }
+          python3 -c "import re;s=open('silicon-sprint.html').read();open('page.js','w').write('\n'.join(re.findall(r'<script\b[^>]*>(.*?)</script>',s,re.S)))"
+          [ -s page.js ] || { echo "::error::no inline <script> found"; exit 1; }
+          net="$(grep -oE '\b(fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b' page.js || true)"
+          [ -z "$net" ] || { echo "::error::script references network APIs: $net"; exit 1; }
+          node --check page.js
+
+  release:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Publish release if it doesn't exist yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.check.outputs.version }}
+        run: |
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$V already exists, nothing to do."; exit 0
+          fi
+          mkdir dist && cp silicon-sprint.html "dist/silicon-sprint-v$V.html"
+          gh release create "v$V" "dist/silicon-sprint-v$V.html" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Silicon Sprint $V" --notes-file .github/release-notes.md
+
+  pages:
+    needs: release
+    if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Get the latest release's page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'silicon-sprint-v*.html' --dir dl
+          ls dl
+          [ "$(ls dl | wc -l)" = 1 ] || { echo "::error::expected exactly one page in the latest release"; exit 1; }
+          mkdir site && cp dl/*.html site/index.html
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
