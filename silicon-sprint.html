@@ -206,8 +206,16 @@ function setBusy(kind){
   if (kind) requestWakeLock(); else releaseWakeLock();
 }
 let wakeLock = null;
-async function requestWakeLock(){ try{ if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); }catch(e){} }
-function releaseWakeLock(){ try{ if (wakeLock) wakeLock.release(); }catch(e){} wakeLock = null; }
+async function requestWakeLock(){
+  try {
+    if (!navigator.wakeLock || wakeLock) return;
+    const lock = await navigator.wakeLock.request("screen");
+    if (!busy) { lock.release().catch(() => {}); return; }   // the test ended while we were waiting
+    wakeLock = lock;
+    lock.addEventListener("release", () => { if (wakeLock === lock) wakeLock = null; });   // the browser drops it when the tab is hidden
+  } catch(e) {}
+}
+function releaseWakeLock(){ try{ if (wakeLock) wakeLock.release().catch(() => {}); }catch(e){} wakeLock = null; }
 
 /* ---------- device info ---------- */
 const reportedThreads = navigator.hardwareConcurrency || 0;
