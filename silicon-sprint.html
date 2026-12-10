@@ -586,9 +586,13 @@ async function runStress(){
       if (meter) { const snap = meter.snap(); stress.cpu.push(rateBetween(prevSnap, snap) * SCALE.mix); prevSnap = snap; }
       if (kernel) {
         // GPU work is counted when each batch finishes; divide by the time those batches covered.
-        const t = gpuLastT > prevGpuT ? gpuLastT : now;
-        stress.gpu.push(stress.gpuErr ? 0 : gpuWork / ((t - prevGpuT) / 1000) / 1e9);
-        gpuWork = 0; prevGpuT = t;
+        // If no batch finished this second (a slow batch), repeat the last reading and keep the
+        // interval open, so the next reading averages over the whole time instead of dipping to
+        // 0 and then spiking. A real stall of 5 s or more is shown as 0.
+        const last = stress.gpu.length ? stress.gpu[stress.gpu.length-1] : 0;
+        if (stress.gpuErr) stress.gpu.push(0);
+        else if (gpuLastT > prevGpuT) { stress.gpu.push(gpuWork / ((gpuLastT - prevGpuT) / 1000) / 1e9); gpuWork = 0; prevGpuT = gpuLastT; }
+        else stress.gpu.push(now - prevGpuT >= 5000 ? 0 : last);
       }
       if (hiddenDuringRun) stress.hidden = true;
       const el = (now - start)/1000;
