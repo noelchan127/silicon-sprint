@@ -345,12 +345,26 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
 const FLOPS_PER_ITER = 16 * 8; // 16 vec4 FMAs = 16*4*2 flops
 const GPU_GROUPS = 4096, GPU_THREADS = GPU_GROUPS * 256;
 
-function makeFmaKernel(g){
+/** Run fn() and throw if the GPU reports running out of memory or an invalid setup while doing it. */
+async function gpuChecked(d, fn){
+  d.pushErrorScope("out-of-memory"); d.pushErrorScope("validation");
+  let r, thrown = null;
+  try { r = fn(); } catch(e) { thrown = e; }
+  const v = await d.popErrorScope(), m = await d.popErrorScope();
+  if (thrown) throw thrown;
+  if (m) throw new Error("the GPU ran out of memory (" + m.message + ")");
+  if (v) throw new Error("the GPU rejected the test setup (" + v.message + ")");
+  return r;
+}
+async function makeFmaKernel(g){
   const d = g.device;
-  const out = d.createBuffer({size: GPU_THREADS*16, usage: GPUBufferUsage.STORAGE});
-  const uni = d.createBuffer({size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
-  const pipe = d.createComputePipeline({layout:"auto", compute:{module: d.createShaderModule({code: FMA_WGSL}), entryPoint:"main"}});
-  const bg = d.createBindGroup({layout: pipe.getBindGroupLayout(0), entries:[{binding:0,resource:{buffer:out}},{binding:1,resource:{buffer:uni}}]});
+  const { out, uni, pipe, bg } = await gpuChecked(d, () => {
+    const out = d.createBuffer({size: GPU_THREADS*16, usage: GPUBufferUsage.STORAGE});
+    const uni = d.createBuffer({size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+    const pipe = d.createComputePipeline({layout:"auto", compute:{module: d.createShaderModule({code: FMA_WGSL}), entryPoint:"main"}});
+    const bg = d.createBindGroup({layout: pipe.getBindGroupLayout(0), entries:[{binding:0,resource:{buffer:out}},{binding:1,resource:{buffer:uni}}]});
+    return { out, uni, pipe, bg };
+  });
   let iters = 0;
   const setIters = n => { iters = n; const ab = new ArrayBuffer(48); const f = new Float32Array(ab); f.set([0.9999,0.99991,0.99992,0.99993, 1e-4,1e-4,1e-4,1e-4]); new Uint32Array(ab)[8] = n; d.queue.writeBuffer(uni, 0, ab); };
   function submit(){
@@ -364,6 +378,7 @@ function makeFmaKernel(g){
     setIters(16); await dispatch(); await dispatch();
     let n = 16;
     for (let k=0; k<12; k++){
+      if (stopFlag) throw new Error("stopped");
       const r = await dispatch();
       if (r.ms >= 20 || n >= 1<<20) break;
       n = Math.min(1<<20, Math.max(n*2, Math.round(n * 30 / Math.max(r.ms, 0.5))));
@@ -392,15 +407,16 @@ async function measurePump(k, warmMs, ms, onProgress){
     if (t - t0 < warmMs) return;
     if (!tA) { tA = t; return; }            // first batch after warm-up only marks the start time
     work += w; tLast = t;
-  }, () => { onProgress && onProgress(Math.min(1, (performance.now()-t0)/(warmMs+ms))); return stopFlag || performance.now() - t0 >= warmMs + ms; });
+  }, () => { onProgress && onProgress(Math.min(1, (performance.now()-t0)/(warmMs+ms))); return stopFlag || (performance.now() - t0 >= warmMs + ms && tLast > tA); });
   if (stopFlag) throw new Error("stopped");
   return tLast > tA ? work / ((tLast - tA) / 1000) : 0;
 }
-function makeCopyKernel(g){
+async function makeCopyKernel(g){
   const d = g.device;
   const size = Math.min(64*1024*1024, d.limits.maxBufferSize);
-  const a = d.createBuffer({size, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST});
-  const b = d.createBuffer({size, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST});
+  const { a, b } = await gpuChecked(d, () => ({
+    a: d.createBuffer({size, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST}),
+    b: d.createBuffer({size, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST}) }));
   let reps = 2;
   function submit(){
     const enc = d.createCommandEncoder(); for (let i=0;i<reps;i++) enc.copyBufferToBuffer(i%2?b:a, 0, i%2?a:b, 0, size);
@@ -408,7 +424,7 @@ function makeCopyKernel(g){
     return d.queue.onSubmittedWorkDone().then(() => ({ t: performance.now(), flops: bytes }));
   }
   async function tune(){   // aim for ~15 ms per batch so queueing overhead doesn't matter
-    for (let k=0;k<8;k++){ const t0 = performance.now(); await submit(); const ms = performance.now()-t0; if (ms >= 10 || reps >= 512) break; reps = Math.min(512, Math.max(reps*2, Math.round(reps*15/Math.max(ms,0.3)))); }
+    for (let k=0;k<8;k++){ if (stopFlag) throw new Error("stopped"); const t0 = performance.now(); await submit(); const ms = performance.now()-t0; if (ms >= 10 || reps >= 512) break; reps = Math.min(512, Math.max(reps*2, Math.round(reps*15/Math.max(ms,0.3)))); }
   }
   return { tune, pump: (onDone, stop) => pump(submit, onDone, stop), destroy(){ a.destroy(); b.destroy(); } };
 }
@@ -453,19 +469,19 @@ async function benchGpu(progBase, progSpan){
   const g = await initGpu();
   if (!g) throw new Error(gpuError);
   const L = benchLens();
-  const k = makeFmaKernel(g);
+  let gflops, gbps;
+  const k = await makeFmaKernel(g);
   try {
     $("benchStatus").textContent = "GPU: calibrating…";
     await k.tune();
     $("benchStatus").textContent = "GPU: compute speed…";
-    const gflops = await measurePump(k, 500, L.gpu, p => $("benchProg").style.width = (100*(progBase + progSpan*0.6*p))+"%") / 1e9;
-    $("benchStatus").textContent = "GPU: memory copy speed…";
-    const c = makeCopyKernel(g);
-    let gbps;
-    try { await c.tune(); gbps = await measurePump(c, 300, L.gpu*0.5, p => $("benchProg").style.width = (100*(progBase + progSpan*(0.6+0.4*p)))+"%") / 1e9; }
-    finally { c.destroy(); }
-    return { gflops, gbps, name: gpuName(g) };
+    gflops = await measurePump(k, 500, L.gpu, p => $("benchProg").style.width = (100*(progBase + progSpan*0.6*p))+"%") / 1e9;
   } finally { k.destroy(); }
+  $("benchStatus").textContent = "GPU: memory copy speed…";
+  const c = await makeCopyKernel(g);
+  try { await c.tune(); gbps = await measurePump(c, 300, L.gpu*0.5, p => $("benchProg").style.width = (100*(progBase + progSpan*(0.6+0.4*p)))+"%") / 1e9; }
+  finally { c.destroy(); }
+  return { gflops, gbps, name: gpuName(g) };
 }
 
 async function runBench(which){
@@ -572,7 +588,7 @@ async function runStress(){
       $("stressStatus").textContent = "Starting GPU…";
       const g = await initGpu();
       if (!g) stress.gpuErr = "GPU load not started: " + gpuError;
-      else { kernel = makeFmaKernel(g); await kernel.tune(); }
+      else { kernel = await makeFmaKernel(g); await kernel.tune(); }
     }
     if (!useCpu && !kernel) throw new Error(stress.gpuErr + " Nothing to stress, so the test was not started.");
     if (useCpu) meter = await startWorkers(threadCount(), "mix");
@@ -604,7 +620,7 @@ async function runStress(){
     }
     $("stressStatus").textContent = stopFlag ? "Stopped." : "Finished.";
   } catch(e) {
-    $("stressStatus").textContent = "Error: " + e.message;
+    $("stressStatus").textContent = e.message === "stopped" ? "Stopped." : "Error: " + e.message;
   }
   gpuStop = true; killWorkers();
   if (gpuDone) await gpuDone;
