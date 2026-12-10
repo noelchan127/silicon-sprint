@@ -623,7 +623,33 @@ function saveResult(r){
   if (!store.set("results", all)) { memResults.unshift(r); }
 }
 const memResults = [];
-function allResults(){ const s = store.get("results", null); return s ? s : memResults; }
+/* Saved and imported results are rebuilt field by field from known shapes, so a damaged or
+   doctored file can't put unexpected text or code on the page or break the Results tab. */
+const num = (x, lo=0, hi=1e12) => (typeof x === "number" && isFinite(x) && x >= lo && x <= hi) ? x : null;
+const str = (x, max) => typeof x === "string" ? x.slice(0, max) : "";
+function cleanCpu(c){
+  if (!c || typeof c !== "object" || num(c.score) == null) return null;
+  return { score: c.score, int: num(c.int), float: num(c.float), mem: num(c.mem), threads: num(c.threads, 1, 4096) };
+}
+function cleanResult(r){
+  if (!r || typeof r !== "object" || !r.device || typeof r.device !== "object" || typeof r.date !== "string") return null;
+  const d = new Date(r.date); if (isNaN(d)) return null;
+  const out = { type: r.type, date: d.toISOString(), version: str(r.version, 20),
+    device: { name: str(r.device.name, 60), os: str(r.device.os, 40), browser: str(r.device.browser, 40), threads: num(r.device.threads, 1, 4096), gpu: str(r.device.gpu, 200) } };
+  if (r.hidden === true) out.hidden = true;
+  if (r.type === "benchmark") {
+    const single = cleanCpu(r.single), multi = cleanCpu(r.multi);
+    const gpu = (r.gpu && typeof r.gpu === "object" && num(r.gpu.gflops) != null && num(r.gpu.gbps) != null) ? { gflops: r.gpu.gflops, gbps: r.gpu.gbps, name: str(r.gpu.name, 200) } : null;
+    if (!single && !multi && !gpu) return null;
+    if (single) out.single = single; if (multi) out.multi = multi; if (gpu) out.gpu = gpu;
+  } else if (r.type === "stress") {
+    const t = r.stress;
+    if (!t || typeof t !== "object" || !["cpu","gpu","both"].includes(t.what) || num(t.secs, 0, 1e7) == null) return null;
+    out.stress = { what: t.what, secs: t.secs, cpuEnd: num(t.cpuEnd, 0, 1e4), gpuEnd: num(t.gpuEnd, 0, 1e4), cpuStart: num(t.cpuStart), gpuStart: num(t.gpuStart) };
+  } else return null;
+  return out;
+}
+function allResults(){ const s = store.get("results", null); return Array.isArray(s) ? s.map(cleanResult).filter(Boolean) : memResults; }
 function resultLine(r){
   const f = x => x == null ? "–" : Math.round(x).toLocaleString();
   if (r.type === "benchmark") { const a = []; if (r.single) a.push("Single " + f(r.single.score)); if (r.multi) a.push(`Multi ${f(r.multi.score)} (${r.multi.threads} thr)`); if (r.gpu) a.push(`GPU ${f(r.gpu.gflops)} GFLOPS, ${r.gpu.gbps.toFixed(1)} GB/s`); return a.join(" · "); }
@@ -636,8 +662,8 @@ function renderResults(){
   const typeName = {benchmark:"Benchmark", stress:"Stress test"};
   $("resTable").innerHTML = `<tr><th>Date</th><th>Device</th><th>Test</th><th>Result</th><th></th></tr>` + all.map((r,i) => `<tr>
     <td class="small">${esc(new Date(r.date).toLocaleString())}</td>
-    <td class="small">${esc(r.device.name || "(unnamed)")}<br><span class="muted">${esc(r.device.os)} · ${esc(r.device.browser)}${r.device.threads ? " · " + r.device.threads + " thr" : ""}</span></td>
-    <td class="small">${typeName[r.type]||r.type}${r.hidden ? '<br><span style="color:var(--bad)">tab was hidden</span>' : ""}</td>
+    <td class="small">${esc(r.device.name || "(unnamed)")}<br><span class="muted">${esc(r.device.os)} · ${esc(r.device.browser)}${r.device.threads ? " · " + esc(r.device.threads) + " thr" : ""}</span></td>
+    <td class="small">${esc(typeName[r.type] || "")}${r.hidden ? '<br><span style="color:var(--bad)">tab was hidden</span>' : ""}</td>
     <td class="num small">${esc(resultLine(r))}</td>
     <td><button class="btn small" data-del="${i}" title="Delete this result">✕</button></td></tr>`).join("");
   $("resTable").querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const a = allResults(); a.splice(+b.dataset.del, 1); store.set("results", a); renderResults(); });
@@ -658,8 +684,11 @@ $("importRes").onchange = async e => {
     const data = JSON.parse(await f.text()); const inc = Array.isArray(data) ? data : data.results;
     if (!Array.isArray(inc)) throw new Error("not a results file");
     const cur = allResults(); const seen = new Set(cur.map(r => r.date + "|" + JSON.stringify(r.device)));
-    let added = 0; inc.forEach(r => { if (r && r.date && r.device && r.type && !seen.has(r.date + "|" + JSON.stringify(r.device))) { cur.push(r); added++; } });
-    cur.sort((a,b) => b.date.localeCompare(a.date)); store.set("results", cur); renderResults(); flash(`Imported ${added} result${added===1?"":"s"}.`);
+    let added = 0, skipped = 0;
+    inc.forEach(x => { const r = cleanResult(x); if (!r) { skipped++; return; } const key = r.date + "|" + JSON.stringify(r.device); if (!seen.has(key)) { seen.add(key); cur.push(r); added++; } });
+    cur.sort((a,b) => b.date.localeCompare(a.date)); if (cur.length > 300) cur.length = 300;
+    store.set("results", cur); renderResults();
+    flash(`Imported ${added} result${added===1?"":"s"}.` + (skipped ? ` Skipped ${skipped} that weren't valid results.` : ""));
   } catch(err) { flash("Could not read that file: " + err.message); }
   e.target.value = "";
 };
