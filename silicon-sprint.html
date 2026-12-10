@@ -7,8 +7,8 @@
 <meta name="app-version" content="1.0.0">
 <title>Silicon Sprint · CPU &amp; GPU Benchmark</title>
 <style>
-:root{--bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--text:#e7e9ee;--muted:#9aa1ad;--line:#2a2f3a;--accent:#4f9dff;--good:#3ecf8e;--warn:#f5b84b;--bad:#ff6b6b;--g1:#4f9dff;--g2:#3ecf8e;--g3:#f5b84b;--g4:#c084fc}
-[data-theme=light]{--bg:#f4f5f7;--panel:#fff;--panel2:#f0f2f5;--text:#15181d;--muted:#5d6572;--line:#d9dde3;--accent:#1f6fe0;--good:#17985f;--warn:#b7791f;--bad:#d64545;--g1:#1f6fe0;--g2:#17985f;--g3:#b7791f;--g4:#8b5cf6}
+:root{--bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--text:#e7e9ee;--muted:#9aa1ad;--line:#2a2f3a;--accent:#4f9dff;--good:#3ecf8e;--warn:#f5b84b;--bad:#ff6b6b;--g1:#4f9dff;--g2:#3ecf8e}
+[data-theme=light]{--bg:#f4f5f7;--panel:#fff;--panel2:#f0f2f5;--text:#15181d;--muted:#5d6572;--line:#d9dde3;--accent:#1f6fe0;--good:#17985f;--warn:#b7791f;--bad:#d64545;--g1:#1f6fe0;--g2:#17985f}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5;flex-wrap:wrap}
@@ -47,7 +47,6 @@ th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase}
 td.num{font-variant-numeric:tabular-nums}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:8px}
 .legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--c);margin-right:6px}
-.groups .stat{border-left:4px solid var(--c)}
 a{color:var(--accent)}
 </style>
 </head>
@@ -438,7 +437,6 @@ async function makeCopyKernel(g){
   return { tune, pump: (onDone, stop) => pump(submit, onDone, stop), destroy(){ a.destroy(); b.destroy(); } };
 }
 
-function median(a){ if (!a.length) return 0; const s=[...a].sort((x,y)=>x-y); const m=s.length>>1; return s.length%2 ? s[m] : (s[m-1]+s[m])/2; }
 const geomean = a => Math.exp(a.reduce((s,x)=>s+Math.log(Math.max(x,1e-9)),0)/a.length);
 
 /* ---------- BENCHMARK TAB ---------- */
