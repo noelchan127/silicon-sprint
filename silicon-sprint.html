@@ -234,7 +234,8 @@ function platformText(){
   const ua = navigator.userAgent;
   let os = /Windows/.test(ua) ? "Windows" : /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS / iPadOS" : /Mac OS X/.test(ua) ? "macOS" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "Unknown";
   // Check the most specific browsers first; Edge and Opera also include a "Chrome/" token.
-  const browsers = [["Edge", /Edg\/(\d+)/], ["Opera", /OPR\/(\d+)/], ["Firefox", /Firefox\/(\d+)/], ["Chrome", /Chrome\/(\d+)/], ["Safari", /Version\/(\d+).*Safari\//]];
+  const browsers = [["Edge", /(?:Edg|EdgA|EdgiOS)\/(\d+)/], ["Opera", /(?:OPR|OPT)\/(\d+)/], ["Samsung Internet", /SamsungBrowser\/(\d+)/],
+    ["Firefox", /FxiOS\/(\d+)/], ["Chrome", /CriOS\/(\d+)/], ["Firefox", /Firefox\/(\d+)/], ["Chrome", /Chrome\/(\d+)/], ["Safari", /Version\/(\d+).*Safari\//]];
   const hit = browsers.find(([, re]) => re.test(ua));
   return { os, browser: hit ? hit[0] + " " + ua.match(hit[1])[1] : (/Safari\//.test(ua) ? "Safari" : "Unknown") };
 }
