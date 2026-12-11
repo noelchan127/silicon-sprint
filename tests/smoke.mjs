@@ -48,6 +48,8 @@ try {
   check(ram && ram.read > 0 && ram.write > 0 && ram.copy > 0, "RAM read, write and copy speeds > 0");
   check(ram && ram.latency > 1 && ram.latency < 5000, "RAM latency is a plausible number of nanoseconds");
   check(await page.evaluate(() => activeWorkers.length === 0), "no background threads left after the RAM test");
+  check(await page.evaluate(() => ramWasmOk), "fast WebAssembly read routine is available");
+  check(ram && !ram.reduced, "RAM test used the full block (no false 'couldn't set aside' warning)");
   const hasGpu = await page.evaluate(async () => !!(navigator.gpu && await navigator.gpu.requestAdapter()));
   if (hasGpu) check(scores.gpu && scores.gpu.gflops > 0 && scores.gpu.gbps > 0, "GPU scores > 0");
   else console.log("SKIP GPU scores (no WebGPU adapter on this machine)");
@@ -56,6 +58,11 @@ try {
   await page.click("#runSingle"); await page.waitForTimeout(1500); await page.click("#stopBench");
   check(await waitIdle("#runSingle", 10000), "Stop ends a benchmark");
   check(await page.evaluate(() => activeWorkers.length === 0), "no background threads left after Stop");
+  await page.click("#runRam"); await page.waitForTimeout(2500); await page.click("#stopBench");
+  check(await waitIdle("#runRam", 10000), "Stop ends a RAM test");
+  check(await page.evaluate(() => activeWorkers.length === 0), "no background threads left after stopping the RAM test");
+  // 6 threads used to round the block below 512 MB and show a false warning.
+  check(await page.evaluate(async () => { stopFlag = false; const r = await runRamTest(6, "read", 512*MB, {warm:200, meas:300}, null); return !r.reduced; }), "odd thread counts don't trigger the reduced-block warning");
 
   // Short CPU stress test records data and saves a result.
   await page.click("button[data-tab=stress]");

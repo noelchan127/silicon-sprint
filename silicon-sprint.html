@@ -337,12 +337,24 @@ async function runCpu(count, test, warmMs, measureMs, onProgress, opts){
    Latency: up to 4 threads each follow a random chain through their own share of a large block, one 64-byte
    cache line per step, so each step must wait for RAM; the fastest thread counts (the others may be on slower
    efficiency cores). Counts are in bytes (bandwidth) or steps (latency). */
+// Small WebAssembly routine (source: tests/ram.wat): read(p, end) sums memory with 128-bit SIMD loads,
+// about twice as fast per thread as a JavaScript loop, so the read test is limited by the RAM, not the code.
+const RAM_WASM_B64 = "AGFzbQEAAAABDQJgAn9/AX9gA39/fwACCAEBZQFtAgABAwMCAAEHEAIEcmVhZAAABXdyaXRlAAEK/AEClwEBBHsCQANAIAAgAU8NASACIAD9AAQA/a4BIQIgAyAA/QAEEP2uASEDIAQgAP0ABCD9rgEhBCAFIAD9AAQw/a4BIQUgAiAA/QAEQP2uASECIAMgAP0ABFD9rgEhAyAEIAD9AARg/a4BIQQgBSAA/QAEcP2uASEFIABBgAFqIQAMAAsLIAIgA/2uASAEIAX9rgH9rgH9GwALYQEBeyAC/REhAwJAA0AgACABTw0BIAAgA/0LBAAgACAD/QsEECAAIAP9CwQgIAAgA/0LBDAgACAD/QsEQCAAIAP9CwRQIAAgA/0LBGAgACAD/QsEcCAAQYABaiEADAALCws=";
+const RAM_WASM = Uint8Array.from(atob(RAM_WASM_B64), ch => ch.charCodeAt(0));
+let ramWasmOk = false;
+try { ramWasmOk = typeof WebAssembly === "object" && WebAssembly.validate(RAM_WASM); } catch(e) {}
 const RAM_WORKER_SRC = `
+const WASM=Uint8Array.from(atob("${RAM_WASM_B64}"),ch=>ch.charCodeAt(0));
 let sink=0;
 function report(c,t){postMessage({c:c,t:t,s:sink&1});}
 onmessage=e=>{
-  const d=e.data; let buf;
-  try{ buf=new ArrayBuffer(d.bytes); }catch(err){ postMessage({err:"not enough free memory for a "+Math.round(d.bytes/1048576)+" MB test block"}); return; }
+  const d=e.data; let buf=null, wasm=null;
+  if(d.test!=="lat" && d.wasm){
+    // Bandwidth blocks live in WebAssembly memory so the read test can use the fast SIMD routine.
+    try{ const pages=Math.ceil(d.bytes/65536), mem=new WebAssembly.Memory({initial:pages,maximum:pages});
+      wasm=new WebAssembly.Instance(new WebAssembly.Module(WASM),{e:{m:mem}}).exports; buf=mem.buffer; }catch(err){ wasm=null; buf=null; }
+  }
+  if(!buf){ try{ buf=new ArrayBuffer(d.bytes); }catch(err){ postMessage({err:"not enough free memory for a "+Math.round(d.bytes/1048576)+" MB test block"}); return; } }
   if(d.test==="lat"){
     const LINE=16, lines=(d.bytes/64)|0, a=new Int32Array(buf);
     // Visit every line once, in one cycle: 2 MB areas in random order, and the lines inside each area in
@@ -363,7 +375,10 @@ onmessage=e=>{
   const f=new Float64Array(buf); f.fill(1.5);   // write once so the memory is really allocated
   const CH=Math.min(f.length, 524288);          // work in 4 MB pieces
   let pos=0,c=0,last=performance.now(); report(0,last);
-  if(d.test==="read"){
+  if(d.test==="read" && wasm){
+    const end=f.length*8, CB=CH*8;
+    for(;;){ const e2=Math.min(pos+CB,end); sink+=wasm.read(pos,e2); c+=e2-pos; pos=e2>=end?0:e2; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+  } else if(d.test==="read"){
     for(;;){ let s0=0,s1=0,s2=0,s3=0; const end=Math.min(pos+CH,f.length); for(let i=pos;i<end;i+=4){s0+=f[i];s1+=f[i+1];s2+=f[i+2];s3+=f[i+3];} sink+=s0+s1+s2+s3; c+=(end-pos)*8; pos=end>=f.length?0:end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
   } else if(d.test==="write"){
     let v=0; for(;;){ const end=Math.min(pos+CH,f.length); f.fill(v++,pos,end); c+=(end-pos)*8; pos=end>=f.length?0:end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
@@ -384,11 +399,12 @@ function ramSizes(){
 }
 /** Run a RAM test, halving the block if the browser can't allocate it (down to 32 MB). Returns {rate, bytes}. */
 async function runRamTest(count, test, total, L, onProgress){
+  const full = total;
   for (;;) {
     const per = Math.max(2*MB, Math.floor(total / count / MB) * MB);
     try {
-      const rate = await runCpu(count, test, L.warm, test === "lat" ? L.meas : L.meas*0.6, onProgress, { url: getRamWorkerURL(), msg: { bytes: per }, waitMs: 20000, best: test === "lat" });
-      return { rate, bytes: per * count };
+      const rate = await runCpu(count, test, L.warm, test === "lat" ? L.meas : L.meas*0.6, onProgress, { url: getRamWorkerURL(), msg: { bytes: per, wasm: ramWasmOk }, waitMs: 20000, best: test === "lat" });
+      return { rate, bytes: per * count, reduced: total < full };
     } catch(e) {
       if (!e.alloc || total <= 32*MB) throw e;
       total = Math.floor(total / 2);
@@ -405,10 +421,11 @@ async function benchRam(progBase, progSpan){
     $("benchStatus").textContent = `RAM: ${name}` + (t === "lat" ? "…" : ` on ${n} thread${n>1?"s":""}…`);
     const r = await runRamTest(t === "lat" ? latThreads : n, t, t === "lat" ? sz.lat : sz.bw, L, p => $("benchProg").style.width = (100*(progBase + progSpan*(i+p)/steps.length))+"%");
     if (t === "lat") { res.latency = r.rate > 0 ? 1e9 / r.rate : null; res.latMB = Math.round(r.bytes / MB); }
-    else { res[t] = r.rate / 1e9; res.mb = Math.round(r.bytes / MB); }
+    else { res[t] = r.rate / 1e9; res.mb = Math.round(r.bytes / MB); if (r.reduced) res.reduced = true; }
     await sleep(300);
   }
   if (!res.read || !res.latency) throw new Error("RAM test gave no reading");
+  if (!ramWasmOk) res.slowRead = true;
   return res;
 }
 
@@ -633,7 +650,8 @@ async function runBench(which){
     killWorkers();
     $("benchStatus").textContent = e.message === "stopped" ? "Stopped." : "Error: " + e.message;
   }
-  if (saved.ram && saved.ram.mb < ramSizes().bw / MB) notes.push(["info", `The browser couldn't set aside the full test block, so the RAM test used ${saved.ram.mb} MB. Close other apps and tabs for a fairer result.`]);
+  if (saved.ram && saved.ram.reduced) notes.push(["info", `The browser couldn't set aside the full test block, so the RAM test used ${saved.ram.mb} MB. Close other apps and tabs for a fairer result.`]);
+  if (saved.ram && saved.ram.slowRead) notes.push(["info", "This browser doesn't support the fast read routine (WebAssembly SIMD), so RAM read speed may be understated."]);
   if (plan.includes("multi") && saved.multi && reportedThreads && saved.multi.threads < reportedThreads) notes.push(["info", `Multi-core used ${saved.multi.threads} of ${reportedThreads} threads (your setting).`]);
   $("benchNotes").innerHTML = notes.map(([c,t]) => `<div class="note ${c}">${esc(t)}</div>`).join("");
   runLens = null;
