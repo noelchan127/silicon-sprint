@@ -23,3 +23,6 @@ CPU and GPU scores are measured exactly as before, so results from 1.0.0 still c
 - Saved results with export, import and copy-as-text for comparing devices
 - Light and dark themes (follows your device's setting until you pick one)
 - Warns before you close the tab during a test, and checks for problems with imported results files
+
+### For the next release
+- About section: new link to all my apps at [noelchan127.github.io](https://noelchan127.github.io/)
