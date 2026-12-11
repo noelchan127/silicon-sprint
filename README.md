@@ -22,7 +22,7 @@ Scores are relative to this tool only (higher is better, except RAM latency, whe
 
 ## Limits of a web page
 
-A browser can't read temperatures, clock speeds or power use, and it can't choose which core runs a test. Browser code also runs slower than native programs, so the scores don't match tools like Cinebench or Geekbench. On laptops with two graphics chips, the browser may use the built-in one; the Benchmark page shows which GPU was used.
+A browser can't read temperatures, clock speeds, power use or the RAM's speed and timings, and it can't choose which core runs a test. Browser code also runs slower than native programs, so the scores don't match tools like Cinebench or Geekbench, and RAM speeds come out lower and latency higher than in tools like AIDA64 (browsers can't use the large memory pages native tools do). On laptops with two graphics chips, the browser may use the built-in one; the Benchmark page shows which GPU was used.
 
 ## Releases
 
