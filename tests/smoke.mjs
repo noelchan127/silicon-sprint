@@ -106,6 +106,17 @@ try {
   check(await ramCase(() => { lastScores = { ram: { read: 20, latency: 100 } }; renderScores(); return document.querySelector("#scoreGrid").textContent.includes("RAM write"); }),
     "a partial RAM result doesn't break the Scores display");
 
+  // The stress test stops with an error if a CPU thread crashes.
+  check(await page.evaluate(async () => {
+    const start = startWorkers;
+    startWorkers = async (...a) => { const m = await start(...a); setTimeout(() => activeWorkers[0] && activeWorkers[0].onerror({ message: "test crash" }), 2500); return m; };
+    try { $("stressWhat").value = "cpu"; await runStress(); return /Error: CPU load stopped/.test($("stressStatus").textContent) && activeWorkers.length === 0; }
+    finally { startWorkers = start; }
+  }), "stress test stops with an error if a CPU thread crashes");
+  // Run all with fewer threads names both tests in the thread note.
+  check(await page.evaluate(() => threadNote({ multi: { threads: 2 }, ram: { threads: 2 } }, 8) === "Multi-core and the RAM test used 2 of 8 threads (your setting)."
+    && threadNote({ ram: { threads: 2 } }, 8).startsWith("The RAM test used") && threadNote({ multi: { threads: 8 } }, 8) === ""), "thread note names every test that used fewer threads");
+
   // A valid imported RAM result shows in the Results table.
   const good = resolve(dir, "good.json");
   writeFileSync(good, JSON.stringify({ results: [{ date: "2026-02-01T00:00:00Z", type: "benchmark", device: { name: "RAM box", os: "b", browser: "c" }, ram: { read: 30.5, write: 11.2, copy: 32.1, latency: 98.7, threads: 8, mb: 512, latMB: 256 } }] }));

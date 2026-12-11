@@ -697,11 +697,17 @@ async function runBench(which){
   if (ram && ram.reduced) notes.push(["info", `The browser couldn't set aside the full memory block for the RAM speed tests, so at least one used only ${ram.mb} MB. Close other apps and tabs for a fairer result.`]);
   if (ram && ram.latReduced) notes.push(["info", `The browser couldn't set aside the full memory block for the latency test, so it used ${ram.latMB} MB. Part of that may fit in the processor's cache, which would make latency read low. Close other apps and tabs and run it again.`]);
   if (ram && ram.slowRead) notes.push(["info", ramWasmOk ? "The browser wouldn't give the fast read routine enough memory on some threads, so they used a slower method and RAM read speed may be understated." : "This browser doesn't support the fast read routine (WebAssembly SIMD), so RAM read speed may be understated."]);
-  const used = saved.multi ? saved.multi.threads : ram ? ram.threads : 0;
-  if (used && reportedThreads && used < reportedThreads) notes.push(["info", `${saved.multi ? "Multi-core" : "The RAM test"} used ${used} of ${reportedThreads} threads (your setting).`]);
+  const tn = threadNote(saved, reportedThreads); if (tn) notes.push(["info", tn]);
   $("benchNotes").innerHTML = notes.map(([c,t]) => `<div class="note ${c}">${esc(t)}</div>`).join("");
   runLens = null;
   setBusy(null);
+}
+/** Note when multi-core and/or the RAM test used fewer threads than the browser reports. */
+function threadNote(saved, reported){
+  const used = saved.multi ? saved.multi.threads : saved.ram ? saved.ram.threads : 0;
+  if (!used || !reported || used >= reported) return "";
+  const which = saved.multi && saved.ram ? "Multi-core and the RAM test" : saved.multi ? "Multi-core" : "The RAM test";
+  return `${which} used ${used} of ${reported} threads (your setting).`;
 }
 $("runAll").onclick = () => runBench("all");
 $("runSingle").onclick = () => runBench("single");
@@ -804,6 +810,7 @@ async function runStress(){
     while (!stopFlag) {
       await sleep(1000);
       const now = performance.now();
+      const cpuErr = meter && meter.error(); if (cpuErr) throw new Error("CPU load stopped: " + cpuErr.message);
       if (meter) { const snap = meter.snap(); stress.cpu.push(rateBetween(prevSnap, snap) * SCALE.mix); prevSnap = snap; }
       if (kernel) {
         // GPU work is counted when each batch finishes; divide by the time those batches covered.
