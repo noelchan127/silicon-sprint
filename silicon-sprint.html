@@ -79,14 +79,14 @@ a{color:var(--accent)}
   </div>
   <div class="card">
     <h2>Benchmark</h2>
-    <p class="muted small" style="margin-top:0">Close other apps and keep this tab visible while it runs. Laptops and phones should be plugged in. Scores are relative to this tool only (higher is better), so compare devices using this page, not against other benchmarks.</p>
+    <p class="muted small" style="margin-top:0">Close other apps and keep this tab visible while it runs. Laptops and phones should be plugged in. Scores are relative to this tool only (higher is better, except RAM latency, where lower is better), so compare devices using this page, not against other benchmarks.</p>
     <div class="row">
       <button class="btn primary" id="runAll">Run all</button>
       <button class="btn" id="runSingle">CPU single-core</button>
       <button class="btn" id="runMulti">CPU multi-core</button>
       <button class="btn" id="runRam">RAM</button>
       <button class="btn" id="runGpu">GPU</button>
-      <label>Length <select id="benchLen"><option value="quick">Quick (~30 s)</option><option value="std" selected>Standard (~60 s)</option></select></label>
+      <label>Length <select id="benchLen"><option value="quick">Quick (~45 s)</option><option value="std" selected>Standard (~75 s)</option></select></label>
       <button class="btn danger" id="stopBench" disabled>Stop</button>
     </div>
     <div class="progress" style="margin-top:12px"><div id="benchProg"></div></div>
@@ -151,7 +151,7 @@ a{color:var(--accent)}
     <h2 style="margin-top:18px">What the tests do</h2>
     <ul>
       <li><b>CPU single-core / multi-core:</b> three workloads (whole-number maths, decimal maths, and memory access), run on one thread and then on every thread. The score is the geometric mean of the three. Scores are scaled so one core of the reference machine (a cloud server core, in Chrome) scores about 1000.</li>
-      <li><b>RAM:</b> read, write and copy speed (GB/s) using every thread on a block of memory much larger than the processor's cache, and latency (nanoseconds, lower is better): how long one random memory access takes. Latency runs on up to four threads at once and reports the fastest, because the system may put some of them on slower efficiency cores. Speeds are lower than in native tools such as AIDA64 because browser code adds overhead, but they are fine for comparing devices with this page.</li>
+      <li><b>RAM:</b> read, write and copy speed (GB/s) using every thread on a block of memory much larger than the processor's cache, and latency (nanoseconds, lower is better): how long one random memory access takes. Latency runs once on a single thread and, on devices with enough threads, once more on several threads at the same time, and reports the fastest: a lone thread isn't slowed by the others, but the system may put it on a slower efficiency core. Speeds are lower than in native tools such as AIDA64 because browser code adds overhead, but they are fine for comparing devices with this page.</li>
       <li><b>GPU:</b> uses WebGPU to measure raw compute speed (GFLOPS, billions of calculations per second) and memory copy speed (GB/s).</li>
       <li><b>Stress test:</b> sustained full load with a live speed graph to reveal throttling.</li>
     </ul>
@@ -281,25 +281,29 @@ let activeWorkers = [];
 let stopFlag = false;
 function killWorkers(){ activeWorkers.forEach(w => { try{ w.terminate(); }catch(e){} }); activeWorkers = []; }
 
-/** Start `count` workers running `test`. Returns a meter whose snap() gives each thread's latest {c: units done, t: its own clock}.
+/** Start `count` workers running `test`. Returns a meter: snap() gives each thread's latest {c: units done, t: its own clock},
+    error() any failure reported after start-up, modes the method each thread reported (RAM read: "wasm" or "js").
     opts: url (worker script, default the CPU one), msg (extra fields sent with the test), waitMs (how long threads may take to start). */
 async function startWorkers(count, test, opts = {}){
-  const latest = new Array(count).fill(null);
+  const latest = new Array(count).fill(null), modes = new Array(count).fill(null);
   const ws = [];
-  let failed = null;
+  let failed = null;   // {msg, alloc}
   await Promise.all(Array.from({length:count}, (_, i) => new Promise((res, rej) => {
-    let w;
+    let w, ready = false;
     try { w = new Worker(opts.url || getWorkerURL()); } catch(e) { rej(new Error("This browser blocked background threads (" + e.message + ").")); return; }
     ws[i] = w; activeWorkers.push(w);
-    w.onerror = ev => rej(new Error("Background thread error: " + (ev.message||"unknown")));
-    w.onmessage = ev => { if (ev.data.ready) { w.onmessage = m => { if (m.data.err) failed = m.data.err; else latest[i] = m.data; }; res(); } };
+    // Before start-up this rejects; afterwards (the thread crashed mid-test) it's recorded so the test stops at once instead of waiting.
+    w.onerror = ev => { ev.preventDefault && ev.preventDefault(); const msg = "Background thread error: " + (ev.message || "unknown"); if (ready) failed = failed || { msg }; else rej(new Error(msg)); };
+    w.onmessage = ev => { if (ev.data.ready) { ready = true; w.onmessage = m => { const d = m.data; if (d.err) failed = failed || { msg: d.err, alloc: !!d.alloc }; else { latest[i] = d; if (d.mode) modes[i] = d.mode; } }; res(); } };
   })));
   ws.forEach(w => w.postMessage(Object.assign({test}, opts.msg)));
+  const toError = f => { const e = new Error(f.msg); if (f.alloc) e.alloc = true; return e; };
   // Wait until every thread has started working and reported once.
-  const t0 = performance.now(), maxWait = opts.waitMs || 3000;
+  const t0 = performance.now(), maxWait = opts.waitMs || 10000;
   while (latest.some(x => !x) && !failed && performance.now() - t0 < maxWait) { if (stopFlag) throw new Error("stopped"); await sleep(5); }
-  if (failed) { const e = new Error(failed); e.alloc = true; throw e; }
-  return { snap: () => latest.map(x => x && {c:x.c, t:x.t}) };
+  if (failed) throw toError(failed);
+  if (latest.some(x => !x)) throw new Error("a background thread didn't start in time");
+  return { snap: () => latest.map(x => x && {c:x.c, t:x.t}), error: () => failed && toError(failed), modes };
 }
 /** Total units per second between two snapshots. Each thread is timed by its own clock, so message timing doesn't skew the result. */
 function rateBetween(a, b){
@@ -313,78 +317,100 @@ function bestRateBetween(a, b){
   for (let i=0;i<a.length;i++) if (a[i] && b[i] && b[i].t > a[i].t) r = Math.max(r, (b[i].c - a[i].c) / ((b[i].t - a[i].t) / 1000));
   return r;
 }
-async function waitMs(ms, onTick){
+async function waitMs(ms, onTick, check){
   const t0 = performance.now();
-  while (performance.now() - t0 < ms) { if (stopFlag) throw new Error("stopped"); await sleep(Math.min(100, ms - (performance.now()-t0) + 1)); onTick && onTick(); }
+  while (performance.now() - t0 < ms) {
+    if (stopFlag) throw new Error("stopped");
+    const err = check && check(); if (err) throw err;
+    await sleep(Math.min(100, ms - (performance.now()-t0) + 1)); onTick && onTick();
+  }
 }
-/** Run `count` threads of `test`: warm up, then measure. Returns units per second (all threads). */
+/** Run `count` threads of `test`: warm up, then measure. Returns units per second (all threads, or the fastest one with opts.best).
+    If opts.info is an object, it receives the threads' reported methods (opts.info.modes). */
 async function runCpu(count, test, warmMs, measureMs, onProgress, opts){
   try {
     const meter = await startWorkers(count, test, opts);
     const t0 = performance.now(), prog = () => onProgress && onProgress(Math.min(1, (performance.now()-t0)/(warmMs+measureMs)));
-    await waitMs(warmMs, prog);
+    await waitMs(warmMs, prog, meter.error);
     const a = meter.snap();
-    await waitMs(measureMs, prog);
+    await waitMs(measureMs, prog, meter.error);
     const b = meter.snap();
+    const err = meter.error(); if (err) throw err;
+    if (opts && opts.info) opts.info.modes = meter.modes;
     return opts && opts.best ? bestRateBetween(a, b) : rateBetween(a, b);
   } finally { killWorkers(); }
 }
 
 /* ---------- RAM ---------- */
 /* Bandwidth: every thread streams through its own block, and together the blocks are far larger than any
-   CPU cache, so the speed is set by the RAM. Read sums the block in JS; write (fill) and copy (set) use the
-   browser's built-in memory routines. Copy counts the bytes read plus the bytes written.
-   Latency: up to 4 threads each follow a random chain through their own share of a large block, one 64-byte
-   cache line per step, so each step must wait for RAM; the fastest thread counts (the others may be on slower
-   efficiency cores). Counts are in bytes (bandwidth) or steps (latency). */
+   CPU cache, so the speed is set by the RAM. Read uses the small WebAssembly routine below (falling back to a
+   slower JavaScript loop); write (fill) and copy (set) use the browser's built-in memory routines, which were
+   as fast as or faster than WebAssembly. Copy counts the bytes read plus the bytes written.
+   Latency: a thread follows a random chain through a large block, one 64-byte cache line per step, so each
+   step must wait for RAM. It runs once on one thread and once on several threads at the same time, and the
+   fastest thread counts: one thread alone isn't slowed by the others, but may be put on a slow efficiency core.
+   Counts are in bytes (bandwidth) or steps (latency). */
 // Small WebAssembly routine (source: tests/ram.wat): read(p, end) sums memory with 128-bit SIMD loads,
 // about twice as fast per thread as a JavaScript loop, so the read test is limited by the RAM, not the code.
-const RAM_WASM_B64 = "AGFzbQEAAAABDQJgAn9/AX9gA39/fwACCAEBZQFtAgABAwMCAAEHEAIEcmVhZAAABXdyaXRlAAEK/AEClwEBBHsCQANAIAAgAU8NASACIAD9AAQA/a4BIQIgAyAA/QAEEP2uASEDIAQgAP0ABCD9rgEhBCAFIAD9AAQw/a4BIQUgAiAA/QAEQP2uASECIAMgAP0ABFD9rgEhAyAEIAD9AARg/a4BIQQgBSAA/QAEcP2uASEFIABBgAFqIQAMAAsLIAIgA/2uASAEIAX9rgH9rgH9GwALYQEBeyAC/REhAwJAA0AgACABTw0BIAAgA/0LBAAgACAD/QsEECAAIAP9CwQgIAAgA/0LBDAgACAD/QsEQCAAIAP9CwRQIAAgA/0LBGAgACAD/QsEcCAAQYABaiEADAALCws=";
+const RAM_WASM_B64 = "AGFzbQEAAAABBwFgAn9/AX8CCAEBZQFtAgABAwIBAAcIAQRyZWFkAAAKsAEBrQEBBXsCQANAIAAgAU8NASACIAD9AAQA/a4BIQIgAyAA/QAEEP2uASEDIAQgAP0ABCD9rgEhBCAFIAD9AAQw/a4BIQUgAiAA/QAEQP2uASECIAMgAP0ABFD9rgEhAyAEIAD9AARg/a4BIQQgBSAA/QAEcP2uASEFIABBgAFqIQAMAAsLIAIgA/2uASAEIAX9rgH9rgEhBiAG/RsAIAb9GwFqIAb9GwIgBv0bA2pqCw==";
 const RAM_WASM = Uint8Array.from(atob(RAM_WASM_B64), ch => ch.charCodeAt(0));
 let ramWasmOk = false;
 try { ramWasmOk = typeof WebAssembly === "object" && WebAssembly.validate(RAM_WASM); } catch(e) {}
 const RAM_WORKER_SRC = `
 const WASM=Uint8Array.from(atob("${RAM_WASM_B64}"),ch=>ch.charCodeAt(0));
-let sink=0;
-function report(c,t){postMessage({c:c,t:t,s:sink&1});}
+let sink=0, mode="", crashAt=0;
+function report(c,t){ if(crashAt && t>crashAt) throw new Error("test crash"); postMessage({c:c,t:t,s:sink&1,mode:mode}); }
+function noMem(d){ postMessage({err:"not enough free memory for a "+Math.round(d.bytes/1048576)+" MB test block", alloc:true}); }
 onmessage=e=>{
-  const d=e.data; let buf=null, wasm=null;
-  if(d.test!=="lat" && d.wasm){
-    // Bandwidth blocks live in WebAssembly memory so the read test can use the fast SIMD routine.
-    try{ const pages=Math.ceil(d.bytes/65536), mem=new WebAssembly.Memory({initial:pages,maximum:pages});
-      wasm=new WebAssembly.Instance(new WebAssembly.Module(WASM),{e:{m:mem}}).exports; buf=mem.buffer; }catch(err){ wasm=null; buf=null; }
-  }
-  if(!buf){ try{ buf=new ArrayBuffer(d.bytes); }catch(err){ postMessage({err:"not enough free memory for a "+Math.round(d.bytes/1048576)+" MB test block"}); return; } }
-  if(d.test==="lat"){
-    const LINE=16, lines=(d.bytes/64)|0, a=new Int32Array(buf);
-    // Visit every line once, in one cycle: 2 MB areas in random order, and the lines inside each area in
-    // random order. Keeping the jumps inside 2 MB areas (like native latency tools) means the result is the
-    // RAM's delay, not mostly the extra address-lookup cost of jumping anywhere in a huge block.
-    const WIN=32768, wins=Math.ceil(lines/WIN), perm=new Int32Array(lines), order=new Int32Array(wins);
-    let r=((Math.random()*4294967296)>>>0)||1; const rnd=n=>{ r^=r<<13; r^=r>>>17; r^=r<<5; return (r>>>0)%n; };
-    for(let w=0;w<wins;w++)order[w]=w;
-    for(let i=wins-1;i>0;i--){ const j=rnd(i+1),x=order[i]; order[i]=order[j]; order[j]=x; }
-    let k=0;
-    for(let w=0;w<wins;w++){ const s0=order[w]*WIN, s1=Math.min(s0+WIN,lines), k0=k;
-      for(let i=s0;i<s1;i++)perm[k++]=i;
-      for(let i=k-1;i>k0;i--){ const j=k0+rnd(i-k0+1),x=perm[i]; perm[i]=perm[j]; perm[j]=x; } }
-    for(let i=0;i<lines;i++) a[perm[i]*LINE]=perm[(i+1)%lines]*LINE;
-    let idx=0,c=0,last=performance.now(); report(0,last);
-    for(;;){ for(let k=0;k<20000;k++) idx=a[idx]; c+=20000; sink+=idx; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
-  }
-  const f=new Float64Array(buf); f.fill(1.5);   // write once so the memory is really allocated
-  const CH=Math.min(f.length, 524288);          // work in 4 MB pieces
-  let pos=0,c=0,last=performance.now(); report(0,last);
-  if(d.test==="read" && wasm){
-    const end=f.length*8, CB=CH*8;
-    for(;;){ const e2=Math.min(pos+CB,end); sink+=wasm.read(pos,e2); c+=e2-pos; pos=e2>=end?0:e2; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
-  } else if(d.test==="read"){
-    for(;;){ let s0=0,s1=0,s2=0,s3=0; const end=Math.min(pos+CH,f.length); for(let i=pos;i<end;i+=4){s0+=f[i];s1+=f[i+1];s2+=f[i+2];s3+=f[i+3];} sink+=s0+s1+s2+s3; c+=(end-pos)*8; pos=end>=f.length?0:end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
-  } else if(d.test==="write"){
-    let v=0; for(;;){ const end=Math.min(pos+CH,f.length); f.fill(v++,pos,end); c+=(end-pos)*8; pos=end>=f.length?0:end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
-  } else {
-    const half=(f.length/2)|0, H=Math.min(CH,half), A=f.subarray(0,half), B=f.subarray(half,half*2); let dir=0;
-    for(;;){ const end=Math.min(pos+H,half); (dir?A:B).set((dir?B:A).subarray(pos,end),pos); c+=(end-pos)*16; pos=end>=half?(dir^=1,0):end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+  const d=e.data;
+  if(d.crashForTest==="start") throw new Error("test crash");   // test hooks: an uncaught crash, or one mid-run
+  if(d.crashForTest==="mid") crashAt=performance.now()+1000;
+  try{
+    if(d.failAbove && d.bytes>d.failAbove){ noMem(d); return; }   // test hook: pretend the memory isn't there
+    let buf=null, wasm=null;
+    if(d.test==="read" && d.wasm){
+      // The read block lives in WebAssembly memory so the fast SIMD routine can read it. If the browser won't
+      // give WebAssembly that much memory, fall back to the JavaScript loop and say so (mode "js").
+      try{ const pages=Math.ceil(d.bytes/65536), mem=new WebAssembly.Memory({initial:pages,maximum:pages});
+        wasm=new WebAssembly.Instance(new WebAssembly.Module(WASM),{e:{m:mem}}).exports; buf=mem.buffer; }catch(err){ wasm=null; buf=null; }
+    }
+    if(d.test==="read") mode=wasm?"wasm":"js";
+    if(!buf){ try{ buf=new ArrayBuffer(d.bytes); }catch(err){ noMem(d); return; } }
+    if(d.test==="lat"){
+      const LINE=16, lines=(d.bytes/64)|0, a=new Int32Array(buf);
+      // Visit every line once, in one cycle: 2 MB areas in random order, and the lines inside each area in
+      // random order. Keeping the jumps inside 2 MB areas (like native latency tools) means the result is the
+      // RAM's delay, not mostly the extra address-lookup cost of jumping anywhere in a huge block.
+      const WIN=32768, wins=Math.ceil(lines/WIN); let perm, order;
+      try{ perm=new Int32Array(lines); order=new Int32Array(wins); }catch(err){ noMem(d); return; }
+      let r=((Math.random()*4294967296)>>>0)||1; const rnd=n=>{ r^=r<<13; r^=r>>>17; r^=r<<5; return (r>>>0)%n; };
+      for(let w=0;w<wins;w++)order[w]=w;
+      for(let i=wins-1;i>0;i--){ const j=rnd(i+1),x=order[i]; order[i]=order[j]; order[j]=x; }
+      let k=0;
+      for(let w=0;w<wins;w++){ const s0=order[w]*WIN, s1=Math.min(s0+WIN,lines), k0=k;
+        for(let i=s0;i<s1;i++)perm[k++]=i;
+        for(let i=k-1;i>k0;i--){ const j=k0+rnd(i-k0+1),x=perm[i]; perm[i]=perm[j]; perm[j]=x; } }
+      for(let i=0;i<lines;i++) a[perm[i]*LINE]=perm[(i+1)%lines]*LINE;
+      perm=null; order=null;
+      let idx=0,c=0,last=performance.now(); report(0,last);
+      for(;;){ for(let k=0;k<20000;k++) idx=a[idx]; c+=20000; sink+=idx; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+    }
+    const f=new Float64Array(buf); f.fill(1.5);   // write once so the memory is really allocated
+    const CH=Math.min(f.length, 524288);          // work in 4 MB pieces
+    let pos=0,c=0,last=performance.now(); report(0,last);
+    if(d.test==="read" && wasm){
+      const end=f.length*8, CB=CH*8;
+      for(;;){ const e2=Math.min(pos+CB,end); sink+=wasm.read(pos,e2); c+=e2-pos; pos=e2>=end?0:e2; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+    } else if(d.test==="read"){
+      for(;;){ let s0=0,s1=0,s2=0,s3=0; const end=Math.min(pos+CH,f.length); for(let i=pos;i<end;i+=4){s0+=f[i];s1+=f[i+1];s2+=f[i+2];s3+=f[i+3];} sink+=s0+s1+s2+s3; c+=(end-pos)*8; pos=end>=f.length?0:end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+    } else if(d.test==="write"){
+      let v=0; for(;;){ const end=Math.min(pos+CH,f.length); f.fill(v++,pos,end); c+=(end-pos)*8; pos=end>=f.length?0:end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+    } else {
+      const half=(f.length/2)|0, H=Math.min(CH,half), A=f.subarray(0,half), B=f.subarray(half,half*2); let dir=0;
+      for(;;){ const end=Math.min(pos+H,half); (dir?A:B).set((dir?B:A).subarray(pos,end),pos); c+=(end-pos)*16; pos=end>=half?(dir^=1,0):end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+    }
+  }catch(err){
+    if(err instanceof RangeError) noMem(d); else postMessage({err:"RAM test thread failed: "+(err&&err.message||err)});
   }
 };
 postMessage({ready:true});
@@ -392,40 +418,53 @@ postMessage({ready:true});
 let ramWorkerURL = null;
 function getRamWorkerURL(){ if (!ramWorkerURL) ramWorkerURL = URL.createObjectURL(new Blob([RAM_WORKER_SRC], {type:"text/javascript"})); return ramWorkerURL; }
 const MB = 1048576;
-/** Test block sizes: smaller on devices that report little memory. */
+let ramTestHooks = {};   // used only by tests/smoke.mjs to simulate low memory or a crashing thread
+/** Test block sizes: smaller on devices that report little memory. Safari and Firefox don't report memory, so
+    phones and tablets that don't say are treated as 4 GB devices (iOS may reload a tab that asks for too much). */
 function ramSizes(){
-  const dm = navigator.deviceMemory || 8;
+  const ua = navigator.userAgent, mobile = /Android|iPhone|iPad|iPod|Mobile/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const dm = navigator.deviceMemory || (mobile ? 4 : 8);
   return { bw: dm <= 2 ? 128*MB : dm <= 4 ? 256*MB : 512*MB, lat: dm <= 2 ? 64*MB : dm <= 4 ? 128*MB : 256*MB };
 }
-/** Run a RAM test, halving the block if the browser can't allocate it (down to 32 MB). Returns {rate, bytes}. */
+const perThread = (total, count) => Math.max(2*MB, Math.floor(total / count / MB) * MB);
+/** Run a RAM test, halving the block if the browser can't allocate it, down to 32 MB in all (or 2 MB a thread).
+    Returns {rate, bytes, reduced (got less than asked for), slow (some read threads used the JavaScript loop)}. */
 async function runRamTest(count, test, total, L, onProgress){
-  const full = total;
+  const fullPer = perThread(total, count);
+  let per = fullPer;
   for (;;) {
-    const per = Math.max(2*MB, Math.floor(total / count / MB) * MB);
+    const info = {};
     try {
-      const rate = await runCpu(count, test, L.warm, test === "lat" ? L.meas : L.meas*0.6, onProgress, { url: getRamWorkerURL(), msg: { bytes: per, wasm: ramWasmOk }, waitMs: 20000, best: test === "lat" });
-      return { rate, bytes: per * count, reduced: total < full };
+      const rate = await runCpu(count, test, L.warm, test === "lat" ? L.meas : L.meas*0.6, onProgress,
+        { url: getRamWorkerURL(), msg: Object.assign({ bytes: per, wasm: ramWasmOk }, ramTestHooks), waitMs: 20000, best: test === "lat", info });
+      return { rate, bytes: per * count, reduced: per < fullPer, slow: test === "read" && (!ramWasmOk || (info.modes || []).some(m => m === "js")) };
     } catch(e) {
-      if (!e.alloc || total <= 32*MB) throw e;
-      total = Math.floor(total / 2);
+      const next = perThread(per * count / 2, count);
+      if (!e.alloc || next >= per || next * count < 32*MB) throw e;   // nothing smaller left to try
+      per = next;
     }
   }
 }
 async function benchRam(progBase, progSpan){
   const L = benchLens(), n = threadCount(), sz = ramSizes();
-  const steps = [["read","read speed"],["write","write speed"],["copy","copy speed"],["lat","latency"]];
+  // Latency runs twice: one thread alone (not slowed by other threads), then, on devices with enough threads,
+  // several at once (in case Windows put the lone thread on an efficiency core). The fastest thread counts.
+  const latMulti = Math.min(4, Math.floor(n / 2));
+  const steps = [["read","read speed",n],["write","write speed",n],["copy","copy speed",n],["lat","latency",1]];
+  if (latMulti >= 2) steps.push(["lat","latency, second pass",latMulti]);
   const res = { threads: n };
+  let latRate = 0;
   for (let i=0;i<steps.length;i++){
-    const [t, name] = steps[i];
-    const latThreads = Math.min(4, n);   // several chains at once; the fastest is the one Windows put on a performance core
+    const [t, name, count] = steps[i];
     $("benchStatus").textContent = `RAM: ${name}` + (t === "lat" ? "…" : ` on ${n} thread${n>1?"s":""}…`);
-    const r = await runRamTest(t === "lat" ? latThreads : n, t, t === "lat" ? sz.lat : sz.bw, L, p => $("benchProg").style.width = (100*(progBase + progSpan*(i+p)/steps.length))+"%");
-    if (t === "lat") { res.latency = r.rate > 0 ? 1e9 / r.rate : null; res.latMB = Math.round(r.bytes / MB); }
-    else { res[t] = r.rate / 1e9; res.mb = Math.round(r.bytes / MB); if (r.reduced) res.reduced = true; }
+    const r = await runRamTest(count, t, t === "lat" ? sz.lat : sz.bw, L, p => $("benchProg").style.width = (100*(progBase + progSpan*(i+p)/steps.length))+"%");
+    const mb = Math.round(r.bytes / MB);
+    if (t === "lat") { latRate = Math.max(latRate, r.rate); res.latMB = Math.min(res.latMB || Infinity, mb); if (r.reduced) res.latReduced = true; }
+    else { res[t] = r.rate / 1e9; res.mb = Math.min(res.mb || Infinity, mb); if (r.reduced) res.reduced = true; if (r.slow) res.slowRead = true; }
     await sleep(300);
   }
-  if (!res.read || !res.latency) throw new Error("RAM test gave no reading");
-  if (!ramWasmOk) res.slowRead = true;
+  res.latency = latRate > 0 ? 1e9 / latRate : null;
+  if (!res.read || !res.write || !res.copy || !res.latency) throw new Error("the RAM test gave no reading");
   return res;
 }
 
@@ -573,10 +612,14 @@ function renderScores(){
   h += box("CPU multi-core", f(s.multi && s.multi.score), s.multi ? `Int ${f(s.multi.int)} · Float ${f(s.multi.float)} · Mem ${f(s.multi.mem)} · ${s.multi.threads} threads` : "not run");
   h += box("Multi ÷ single", s.single && s.multi ? (s.multi.score/s.single.score).toFixed(1)+"×" : "–", "how many single cores' worth");
   h += group("Memory (RAM)");
-  h += box("RAM read speed", s.ram ? s.ram.read.toFixed(1) : "–", s.ram ? `GB/s · Write ${s.ram.write.toFixed(1)} · Copy ${s.ram.copy.toFixed(1)} GB/s` : "not run");
-  h += box("RAM latency", s.ram ? s.ram.latency.toFixed(1) : "–", s.ram ? "nanoseconds, random access (lower is better)" : "");
+  const d1 = x => typeof x === "number" ? x.toFixed(1) : "–";
+  const ram = s.ram || null;
+  h += box("RAM read", d1(ram && ram.read), ram ? "GB/s" : "not run");
+  h += box("RAM write", d1(ram && ram.write), ram ? "GB/s" : "");
+  h += box("RAM copy", d1(ram && ram.copy), ram ? "GB/s (read + write)" : "");
+  h += box("RAM latency", d1(ram && ram.latency), ram ? "nanoseconds, random access (lower is better)" : "");
   h += group("Graphics (GPU)");
-  h += box("GPU compute", s.gpu ? s.gpu.gflops.toLocaleString(undefined,{maximumFractionDigits:0}) : "–", s.gpu ? "GFLOPS (single precision)" : (gpuError || "not run"));
+  h += box("GPU compute", s.gpu ? s.gpu.gflops.toLocaleString(undefined,{maximumFractionDigits:0}) : "–", s.gpu ? "GFLOPS (single precision)" : esc(gpuError || "not run"));
   h += box("GPU memory copy", s.gpu ? s.gpu.gbps.toFixed(1) : "–", s.gpu ? "GB/s" : "");
   $("scoreGrid").innerHTML = h;
 }
@@ -636,7 +679,7 @@ async function runBench(which){
       } catch(e) {
         if (e.message === "stopped") throw e;
         if (w === "gpu") { lastScores.gpu = null; notes.push(["bad", "GPU test skipped: " + e.message]); }
-        else if (w === "ram") { killWorkers(); lastScores.ram = null; notes.push(["bad", "RAM test skipped: " + e.message + "."]); }
+        else if (w === "ram") { killWorkers(); lastScores.ram = null; notes.push(["bad", "RAM test skipped: " + e.message.replace(/\.$/, "") + "."]); }
         else throw e;
       }
       renderScores();
@@ -650,9 +693,12 @@ async function runBench(which){
     killWorkers();
     $("benchStatus").textContent = e.message === "stopped" ? "Stopped." : "Error: " + e.message;
   }
-  if (saved.ram && saved.ram.reduced) notes.push(["info", `The browser couldn't set aside the full test block, so the RAM test used ${saved.ram.mb} MB. Close other apps and tabs for a fairer result.`]);
-  if (saved.ram && saved.ram.slowRead) notes.push(["info", "This browser doesn't support the fast read routine (WebAssembly SIMD), so RAM read speed may be understated."]);
-  if (plan.includes("multi") && saved.multi && reportedThreads && saved.multi.threads < reportedThreads) notes.push(["info", `Multi-core used ${saved.multi.threads} of ${reportedThreads} threads (your setting).`]);
+  const ram = saved.ram;
+  if (ram && ram.reduced) notes.push(["info", `The browser couldn't set aside the full memory block for the RAM speed tests, so at least one used only ${ram.mb} MB. Close other apps and tabs for a fairer result.`]);
+  if (ram && ram.latReduced) notes.push(["info", `The browser couldn't set aside the full memory block for the latency test, so it used ${ram.latMB} MB. Part of that may fit in the processor's cache, which would make latency read low. Close other apps and tabs and run it again.`]);
+  if (ram && ram.slowRead) notes.push(["info", ramWasmOk ? "The browser wouldn't give the fast read routine enough memory on some threads, so they used a slower method and RAM read speed may be understated." : "This browser doesn't support the fast read routine (WebAssembly SIMD), so RAM read speed may be understated."]);
+  const used = saved.multi ? saved.multi.threads : ram ? ram.threads : 0;
+  if (used && reportedThreads && used < reportedThreads) notes.push(["info", `${saved.multi ? "Multi-core" : "The RAM test"} used ${used} of ${reportedThreads} threads (your setting).`]);
   $("benchNotes").innerHTML = notes.map(([c,t]) => `<div class="note ${c}">${esc(t)}</div>`).join("");
   runLens = null;
   setBusy(null);
@@ -803,6 +849,8 @@ function saveResult(r){
   if (!store.set("results", all)) { memResults.unshift(r); }
 }
 const memResults = [];
+/** Save the whole results list; if the browser won't store it, keep it in memory for this visit instead. */
+function setResults(a){ a = a.slice(); if (!store.set("results", a)) { memResults.length = 0; memResults.push(...a); } }   // copy first: `a` may be memResults itself
 /* Saved and imported results are rebuilt field by field from known shapes, so a damaged or
    doctored file can't put unexpected text or code on the page or break the Results tab. */
 const num = (x, lo=0, hi=1e12) => (typeof x === "number" && isFinite(x) && x >= lo && x <= hi) ? x : null;
@@ -848,7 +896,7 @@ function renderResults(){
     <td class="small">${esc(typeName[r.type] || "")}${r.hidden ? '<br><span style="color:var(--bad)">tab was hidden</span>' : ""}</td>
     <td class="num small">${esc(resultLine(r))}</td>
     <td><button class="btn small" data-del="${i}" title="Delete this result">✕</button></td></tr>`).join("");
-  $("resTable").querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const a = allResults(); a.splice(+b.dataset.del, 1); store.set("results", a); renderResults(); });
+  $("resTable").querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const a = allResults(); a.splice(+b.dataset.del, 1); setResults(a); renderResults(); });
 }
 function flash(t){ $("resMsg").textContent = t; setTimeout(() => $("resMsg").textContent = "", 3000); }
 $("copyRes").onclick = async () => {
@@ -870,7 +918,7 @@ $("importRes").onchange = async e => {
     let added = 0, skipped = 0;
     inc.forEach(x => { const r = cleanResult(x); if (!r) { skipped++; return; } const key = r.date + "|" + JSON.stringify(r.device); if (!seen.has(key)) { seen.add(key); cur.push(r); added++; } });
     cur.sort((a,b) => b.date.localeCompare(a.date)); if (cur.length > 300) cur.length = 300;
-    store.set("results", cur); renderResults();
+    setResults(cur); renderResults();
     flash(`Imported ${added} result${added===1?"":"s"}.` + (skipped ? ` Skipped ${skipped} that weren't valid results.` : ""));
   } catch(err) { flash("Could not read that file: " + err.message); }
   e.target.value = "";

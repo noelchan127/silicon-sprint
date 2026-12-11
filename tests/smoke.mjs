@@ -90,6 +90,39 @@ try {
   await page.reload(); await page.waitForTimeout(800); await page.click("button[data-tab=results]");
   check((await page.locator("#resTable tr").count()) >= 3, "Results tab still works after import and reload");
 
+  // RAM edge cases, run directly with short timings.
+  const ramCase = (fn, arg) => page.evaluate(fn, arg);
+  check(await ramCase(async () => { stopFlag = false; ramTestHooks = { failAbove: 64*MB }; try { const r = await runRamTest(2, "read", 512*MB, {warm:200, meas:300}, null); return r.reduced && r.bytes === 128*MB && r.rate > 0; } finally { ramTestHooks = {}; } }),
+    "RAM test retries with a smaller block when memory runs out");
+  check(await ramCase(async () => { stopFlag = false; ramTestHooks = { failAbove: 1 }; const t0 = performance.now(); try { await runRamTest(64, "read", 128*MB, {warm:200, meas:300}, null); return false; } catch(e) { return e.alloc === true && performance.now() - t0 < 15000; } finally { ramTestHooks = {}; } }),
+    "RAM test with many threads gives up cleanly when no block size fits");
+  for (const [when, pattern] of [["start", /thread error/], ["mid", /thread failed/]])
+    check(await ramCase(async ([when, src]) => { stopFlag = false; ramTestHooks = { crashForTest: when }; const t0 = performance.now(); try { await runRamTest(1, "write", 64*MB, {warm:3000, meas:3000}, null); return false; } catch(e) { return new RegExp(src).test(e.message) && performance.now() - t0 < 4000; } finally { ramTestHooks = {}; killWorkers(); } }, [when, pattern.source]),
+      `a RAM thread that crashes (${when === "start" ? "at start-up" : "mid-test"}) stops the test straight away`);
+  check(await ramCase(async () => { stopFlag = false; const was = ramWasmOk; ramWasmOk = false; try { const r = await runRamTest(2, "read", 64*MB, {warm:200, meas:300}, null); return r.slow === true && r.rate > 0; } finally { ramWasmOk = was; } }),
+    "RAM read falls back to JavaScript and flags the result as possibly understated");
+  check(await ramCase(async () => { stopFlag = false; const r = await runRamTest(2, "read", 64*MB, {warm:200, meas:300}, null); return r.slow === false; }),
+    "RAM read uses the fast WebAssembly routine on every thread");
+  check(await ramCase(() => { lastScores = { ram: { read: 20, latency: 100 } }; renderScores(); return document.querySelector("#scoreGrid").textContent.includes("RAM write"); }),
+    "a partial RAM result doesn't break the Scores display");
+
+  // A valid imported RAM result shows in the Results table.
+  const good = resolve(dir, "good.json");
+  writeFileSync(good, JSON.stringify({ results: [{ date: "2026-02-01T00:00:00Z", type: "benchmark", device: { name: "RAM box", os: "b", browser: "c" }, ram: { read: 30.5, write: 11.2, copy: 32.1, latency: 98.7, threads: 8, mb: 512, latMB: 256 } }] }));
+  await page.setInputFiles("#importRes", good); await page.waitForTimeout(800);
+  check((await page.innerText("#resTable")).includes("RAM read 30.5, write 11.2, copy 32.1 GB/s, 98.7 ns"), "a valid imported RAM result is shown");
+
+  // With browser storage blocked (private browsing), imports and deletes still work for the visit.
+  const priv = await browser.newPage();
+  await priv.addInitScript(() => { const no = () => { throw new Error("blocked"); }; Storage.prototype.getItem = no; Storage.prototype.setItem = no; Storage.prototype.removeItem = no; });
+  await priv.goto(page_url); await priv.waitForTimeout(500); await priv.click("button[data-tab=results]");
+  await priv.setInputFiles("#importRes", good); await priv.waitForTimeout(500);
+  const rowsAfterImport = await priv.locator("#resTable [data-del]").count();
+  await priv.click("#resTable [data-del]"); await priv.waitForTimeout(300);
+  const rowsAfterDelete = await priv.locator("#resTable [data-del]").count();
+  check(rowsAfterImport === 1 && rowsAfterDelete === 0, "import and delete work when browser storage is blocked");
+  await priv.close();
+
   check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
   check(requests.length === 0, "no network requests" + (requests.length ? ": " + requests.join(", ") : ""));
 

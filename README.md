@@ -18,7 +18,7 @@ A CPU, RAM and GPU benchmark, and a CPU and GPU stress test, that runs in any mo
 2. Double-click it to open it in your browser. Chrome or Edge are recommended.
 3. Close other apps, plug in laptops and phones, keep the tab visible, and press **Run all**.
 
-Scores are relative to this tool only (higher is better). Compare devices using the same browser.
+Scores are relative to this tool only (higher is better, except RAM latency, where lower is better). Compare devices using the same browser.
 
 ## Limits of a web page
 

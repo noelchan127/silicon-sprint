@@ -1,7 +1,7 @@
 // Service worker for the GitHub Pages version only (the downloaded file never registers it).
 // Keeps a copy of the app so it opens offline after the first visit. Its scope is /silicon-sprint/,
 // so it never touches the owner's other apps on the same noelchan127.github.io origin, and it only
-// deletes caches whose names start with "silicon-sprint-".
+// deletes caches whose names start with "silicon-sprint-". Offline, it only answers from its own cache.
 const CACHE = "silicon-sprint-v1";
 const FILES = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png"];
 
@@ -18,12 +18,13 @@ self.addEventListener("activate", e => {
 // Network first, so a new release shows up as soon as you're online; the saved copy is used offline.
 self.addEventListener("fetch", e => {
   const req = e.request;
-  if (req.method !== "GET" || new URL(req.url).origin !== self.location.origin) return;
+  // Only this app's own files (inside /silicon-sprint/), never the owner's other apps on the same site.
+  if (req.method !== "GET" || !req.url.startsWith(self.registration.scope)) return;
   e.respondWith(
     fetch(req).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
       return res;
-    }).catch(() => caches.match(req, { ignoreSearch: true })
-      .then(hit => hit || (req.mode === "navigate" ? caches.match("./index.html") : Response.error())))
+    }).catch(() => caches.open(CACHE).then(c => c.match(req, { ignoreSearch: true })
+      .then(hit => hit || (req.mode === "navigate" ? c.match("./index.html") : Response.error()))))
   );
 });
