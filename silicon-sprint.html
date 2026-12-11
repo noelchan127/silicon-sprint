@@ -7,7 +7,7 @@
 <meta name="app-version" content="1.0.0">
 <meta name="theme-color" content="#0f1115">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%230f1115%22/%3E%3Cg stroke=%22%234f9dff%22 stroke-width=%223%22 stroke-linecap=%22round%22%3E%3Cpath d=%22M24 12v6M32 12v6M40 12v6M24 46v6M32 46v6M40 46v6M12 24h6M12 32h6M12 40h6M46 24h6M46 32h6M46 40h6%22/%3E%3C/g%3E%3Crect x=%2218%22 y=%2218%22 width=%2228%22 height=%2228%22 rx=%225%22 fill=%22%23171a21%22 stroke=%22%234f9dff%22 stroke-width=%223%22/%3E%3Cpath d=%22M35 22l-9 12h7l-3 9 10-13h-7z%22 fill=%22%233ecf8e%22/%3E%3C/svg%3E">
-<title>Silicon Sprint · CPU &amp; GPU Benchmark</title>
+<title>Silicon Sprint · CPU, RAM &amp; GPU Benchmark</title>
 <style>
 :root{--bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--text:#e7e9ee;--muted:#9aa1ad;--line:#2a2f3a;--accent:#4f9dff;--good:#3ecf8e;--warn:#f5b84b;--bad:#ff6b6b;--g1:#4f9dff;--g2:#3ecf8e}
 [data-theme=light]{--bg:#f4f5f7;--panel:#fff;--panel2:#f0f2f5;--text:#15181d;--muted:#5d6572;--line:#d9dde3;--accent:#1f6fe0;--good:#17985f;--warn:#b7791f;--bad:#d64545;--g1:#1f6fe0;--g2:#17985f}
@@ -54,7 +54,7 @@ a{color:var(--accent)}
 </head>
 <body>
 <header>
-  <h1>Silicon Sprint</h1><span class="ver">CPU &amp; GPU benchmark</span><span class="ver" data-ver>v1.0.0</span>
+  <h1>Silicon Sprint</h1><span class="ver">CPU, RAM &amp; GPU benchmark</span><span class="ver" data-ver>v1.0.0</span>
   <nav id="nav">
     <button data-tab="bench" class="active">Benchmark</button>
     <button data-tab="stress">Stress test</button>
@@ -84,6 +84,7 @@ a{color:var(--accent)}
       <button class="btn primary" id="runAll">Run all</button>
       <button class="btn" id="runSingle">CPU single-core</button>
       <button class="btn" id="runMulti">CPU multi-core</button>
+      <button class="btn" id="runRam">RAM</button>
       <button class="btn" id="runGpu">GPU</button>
       <label>Length <select id="benchLen"><option value="quick">Quick (~30 s)</option><option value="std" selected>Standard (~60 s)</option></select></label>
       <button class="btn danger" id="stopBench" disabled>Stop</button>
@@ -143,20 +144,21 @@ a{color:var(--accent)}
 <section class="tab" id="tab-about">
   <div class="card">
     <h2>About</h2>
-    <p>Silicon Sprint <span data-ver-plain>1.0.0</span> by Noel Chan. A single web page that benchmarks and stress-tests the processor and graphics chip of any device with a modern browser. It also works fully offline: save the file and open it, with no install and no internet needed.</p>
+    <p>Silicon Sprint <span data-ver-plain>1.0.0</span> by Noel Chan. A single web page that benchmarks the processor, memory and graphics chip, and stress-tests the processor and graphics chip, of any device with a modern browser. It also works fully offline: save the file and open it, with no install and no internet needed.</p>
     <p>Copyright © 2026 Noel Chan. Free software under the GNU General Public License, version 3 or (at your option) any later version. It comes with no warranty.</p>
     <p>Use it online: <a href="https://noelchan127.github.io/silicon-sprint/" target="_blank" rel="noopener">noelchan127.github.io/silicon-sprint</a>. The online version also works offline after your first visit, and your browser can install it as an app.</p>
     <p>Source code, downloads and problem reports: <a href="https://github.com/noelchan127/silicon-sprint" target="_blank" rel="noopener">github.com/noelchan127/silicon-sprint</a></p>
     <h2 style="margin-top:18px">What the tests do</h2>
     <ul>
       <li><b>CPU single-core / multi-core:</b> three workloads (whole-number maths, decimal maths, and memory access), run on one thread and then on every thread. The score is the geometric mean of the three. Scores are scaled so one core of the reference machine (a cloud server core, in Chrome) scores about 1000.</li>
+      <li><b>RAM:</b> read, write and copy speed (GB/s) using every thread on a block of memory much larger than the processor's cache, and latency (nanoseconds, lower is better): how long one random memory access takes. Speeds are lower than in native tools such as AIDA64 because browser code adds overhead, but they are fine for comparing devices with this page.</li>
       <li><b>GPU:</b> uses WebGPU to measure raw compute speed (GFLOPS, billions of calculations per second) and memory copy speed (GB/s).</li>
       <li><b>Stress test:</b> sustained full load with a live speed graph to reveal throttling.</li>
     </ul>
     <h2 style="margin-top:18px">Limits of a web page</h2>
     <ul>
       <li>It can't choose which core runs a test, so it can't test performance, efficiency and low-power cores separately. The operating system decides where work runs.</li>
-      <li>It can't read temperatures, clock speeds or power use.</li>
+      <li>It can't read temperatures, clock speeds or power use, or the RAM's speed, timings or size (browsers report memory size rounded down and capped at 8 GB).</li>
       <li>Browser code runs slower than native programs, and results differ between browsers. Compare devices using the same browser.</li>
       <li>Some browsers report fewer threads than the device has (for privacy). You can set the thread count yourself.</li>
       <li>On laptops with two graphics chips, the browser may pick the built-in one. Check the GPU name on the Benchmark page; to force the powerful one on Windows, set your browser to "High performance" in Settings › System › Display › Graphics.</li>
@@ -207,7 +209,7 @@ document.addEventListener("visibilitychange", () => {
 });
 function setBusy(kind){
   busy = kind; hiddenDuringRun = false; $("hiddenWarn").style.display = "none";
-  ["runAll","runSingle","runMulti","runGpu","runStress"].forEach(id => $(id).disabled = !!kind);
+  ["runAll","runSingle","runMulti","runRam","runGpu","runStress"].forEach(id => $(id).disabled = !!kind);
   $("stopBench").disabled = kind !== "bench"; $("stopStress").disabled = kind !== "stress";
   ["threads","benchLen","stressWhat","stressDur"].forEach(id => $(id).disabled = !!kind);
   if (kind) requestWakeLock(); else releaseWakeLock();
@@ -279,21 +281,24 @@ let activeWorkers = [];
 let stopFlag = false;
 function killWorkers(){ activeWorkers.forEach(w => { try{ w.terminate(); }catch(e){} }); activeWorkers = []; }
 
-/** Start `count` workers running `test`. Returns a meter whose snap() gives each thread's latest {c: units done, t: its own clock}. */
-async function startWorkers(count, test){
+/** Start `count` workers running `test`. Returns a meter whose snap() gives each thread's latest {c: units done, t: its own clock}.
+    opts: url (worker script, default the CPU one), msg (extra fields sent with the test), waitMs (how long threads may take to start). */
+async function startWorkers(count, test, opts = {}){
   const latest = new Array(count).fill(null);
   const ws = [];
+  let failed = null;
   await Promise.all(Array.from({length:count}, (_, i) => new Promise((res, rej) => {
     let w;
-    try { w = new Worker(getWorkerURL()); } catch(e) { rej(new Error("This browser blocked background threads (" + e.message + ").")); return; }
+    try { w = new Worker(opts.url || getWorkerURL()); } catch(e) { rej(new Error("This browser blocked background threads (" + e.message + ").")); return; }
     ws[i] = w; activeWorkers.push(w);
     w.onerror = ev => rej(new Error("Background thread error: " + (ev.message||"unknown")));
-    w.onmessage = ev => { if (ev.data.ready) { w.onmessage = m => { latest[i] = m.data; }; res(); } };
+    w.onmessage = ev => { if (ev.data.ready) { w.onmessage = m => { if (m.data.err) failed = m.data.err; else latest[i] = m.data; }; res(); } };
   })));
-  ws.forEach(w => w.postMessage({test}));
+  ws.forEach(w => w.postMessage(Object.assign({test}, opts.msg)));
   // Wait until every thread has started working and reported once.
-  const t0 = performance.now();
-  while (latest.some(x => !x) && performance.now() - t0 < 3000) await sleep(5);
+  const t0 = performance.now(), maxWait = opts.waitMs || 3000;
+  while (latest.some(x => !x) && !failed && performance.now() - t0 < maxWait) { if (stopFlag) throw new Error("stopped"); await sleep(5); }
+  if (failed) { const e = new Error(failed); e.alloc = true; throw e; }
   return { snap: () => latest.map(x => x && {c:x.c, t:x.t}) };
 }
 /** Total units per second between two snapshots. Each thread is timed by its own clock, so message timing doesn't skew the result. */
@@ -307,9 +312,9 @@ async function waitMs(ms, onTick){
   while (performance.now() - t0 < ms) { if (stopFlag) throw new Error("stopped"); await sleep(Math.min(100, ms - (performance.now()-t0) + 1)); onTick && onTick(); }
 }
 /** Run `count` threads of `test`: warm up, then measure. Returns units per second (all threads). */
-async function runCpu(count, test, warmMs, measureMs, onProgress){
+async function runCpu(count, test, warmMs, measureMs, onProgress, opts){
   try {
-    const meter = await startWorkers(count, test);
+    const meter = await startWorkers(count, test, opts);
     const t0 = performance.now(), prog = () => onProgress && onProgress(Math.min(1, (performance.now()-t0)/(warmMs+measureMs)));
     await waitMs(warmMs, prog);
     const a = meter.snap();
@@ -317,6 +322,78 @@ async function runCpu(count, test, warmMs, measureMs, onProgress){
     const b = meter.snap();
     return rateBetween(a, b);
   } finally { killWorkers(); }
+}
+
+/* ---------- RAM ---------- */
+/* Bandwidth: every thread streams through its own block, and together the blocks are far larger than any
+   CPU cache, so the speed is set by the RAM. Read sums the block in JS; write (fill) and copy (set) use the
+   browser's built-in memory routines. Copy counts the bytes read plus the bytes written.
+   Latency: one thread follows a random chain through a large block, one 64-byte cache line per step, so each
+   step must wait for RAM. Counts are in bytes (bandwidth) or steps (latency). */
+const RAM_WORKER_SRC = `
+let sink=0;
+function report(c,t){postMessage({c:c,t:t,s:sink&1});}
+onmessage=e=>{
+  const d=e.data; let buf;
+  try{ buf=new ArrayBuffer(d.bytes); }catch(err){ postMessage({err:"not enough free memory for a "+Math.round(d.bytes/1048576)+" MB test block"}); return; }
+  if(d.test==="lat"){
+    const LINE=16, lines=(d.bytes/64)|0, a=new Int32Array(buf);
+    const perm=new Int32Array(lines); for(let i=0;i<lines;i++)perm[i]=i;
+    let r=(Math.random()*4294967296)>>>0;
+    for(let i=lines-1;i>0;i--){ r^=r<<13; r^=r>>>17; r^=r<<5; const j=(r>>>0)%i; const x=perm[i]; perm[i]=perm[j]; perm[j]=x; }   // one random cycle through every line
+    for(let i=0;i<lines;i++) a[perm[i]*LINE]=perm[(i+1)%lines]*LINE;
+    let idx=0,c=0,last=performance.now(); report(0,last);
+    for(;;){ for(let k=0;k<20000;k++) idx=a[idx]; c+=20000; sink+=idx; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+  }
+  const f=new Float64Array(buf); f.fill(1.5);   // write once so the memory is really allocated
+  const CH=Math.min(f.length, 524288);          // work in 4 MB pieces
+  let pos=0,c=0,last=performance.now(); report(0,last);
+  if(d.test==="read"){
+    for(;;){ let s0=0,s1=0,s2=0,s3=0; const end=Math.min(pos+CH,f.length); for(let i=pos;i<end;i+=4){s0+=f[i];s1+=f[i+1];s2+=f[i+2];s3+=f[i+3];} sink+=s0+s1+s2+s3; c+=(end-pos)*8; pos=end>=f.length?0:end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+  } else if(d.test==="write"){
+    let v=0; for(;;){ const end=Math.min(pos+CH,f.length); f.fill(v++,pos,end); c+=(end-pos)*8; pos=end>=f.length?0:end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+  } else {
+    const half=(f.length/2)|0, H=Math.min(CH,half), A=f.subarray(0,half), B=f.subarray(half,half*2); let dir=0;
+    for(;;){ const end=Math.min(pos+H,half); (dir?A:B).set((dir?B:A).subarray(pos,end),pos); c+=(end-pos)*16; pos=end>=half?(dir^=1,0):end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+  }
+};
+postMessage({ready:true});
+`;
+let ramWorkerURL = null;
+function getRamWorkerURL(){ if (!ramWorkerURL) ramWorkerURL = URL.createObjectURL(new Blob([RAM_WORKER_SRC], {type:"text/javascript"})); return ramWorkerURL; }
+const MB = 1048576;
+/** Test block sizes: smaller on devices that report little memory. */
+function ramSizes(){
+  const dm = navigator.deviceMemory || 8;
+  return { bw: dm <= 2 ? 128*MB : dm <= 4 ? 256*MB : 512*MB, lat: dm <= 2 ? 64*MB : dm <= 4 ? 128*MB : 256*MB };
+}
+/** Run a RAM test, halving the block if the browser can't allocate it (down to 32 MB). Returns {rate, bytes}. */
+async function runRamTest(count, test, total, L, onProgress){
+  for (;;) {
+    const per = Math.max(2*MB, Math.floor(total / count / MB) * MB);
+    try {
+      const rate = await runCpu(count, test, L.warm, test === "lat" ? L.meas : L.meas*0.6, onProgress, { url: getRamWorkerURL(), msg: { bytes: per }, waitMs: 20000 });
+      return { rate, bytes: per * count };
+    } catch(e) {
+      if (!e.alloc || total <= 32*MB) throw e;
+      total = Math.floor(total / 2);
+    }
+  }
+}
+async function benchRam(progBase, progSpan){
+  const L = benchLens(), n = threadCount(), sz = ramSizes();
+  const steps = [["read","read speed"],["write","write speed"],["copy","copy speed"],["lat","latency"]];
+  const res = { threads: n };
+  for (let i=0;i<steps.length;i++){
+    const [t, name] = steps[i];
+    $("benchStatus").textContent = `RAM: ${name}` + (t === "lat" ? " (1 thread)…" : ` on ${n} thread${n>1?"s":""}…`);
+    const r = await runRamTest(t === "lat" ? 1 : n, t, t === "lat" ? sz.lat : sz.bw, L, p => $("benchProg").style.width = (100*(progBase + progSpan*(i+p)/steps.length))+"%");
+    if (t === "lat") { res.latency = r.rate > 0 ? 1e9 / r.rate : null; res.latMB = Math.round(r.bytes / MB); }
+    else { res[t] = r.rate / 1e9; res.mb = Math.round(r.bytes / MB); }
+    await sleep(300);
+  }
+  if (!res.read || !res.latency) throw new Error("RAM test gave no reading");
+  return res;
 }
 
 /* ---------- GPU (WebGPU) ---------- */
@@ -456,10 +533,16 @@ function renderScores(){
   const s = lastScores;
   const box = (k, v, sub) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${sub||""}</div></div>`;
   const f = x => x == null ? "–" : Math.round(x).toLocaleString();
+  const group = t => `<div class="small muted" style="grid-column:1/-1;margin:${h ? "6px" : "0"} 0 -4px;font-weight:600">${t}</div>`;
   let h = "";
+  h += group("Processor (CPU)");
   h += box("CPU single-core", f(s.single && s.single.score), s.single ? `Int ${f(s.single.int)} · Float ${f(s.single.float)} · Mem ${f(s.single.mem)}` : "not run");
   h += box("CPU multi-core", f(s.multi && s.multi.score), s.multi ? `Int ${f(s.multi.int)} · Float ${f(s.multi.float)} · Mem ${f(s.multi.mem)} · ${s.multi.threads} threads` : "not run");
   h += box("Multi ÷ single", s.single && s.multi ? (s.multi.score/s.single.score).toFixed(1)+"×" : "–", "how many single cores' worth");
+  h += group("Memory (RAM)");
+  h += box("RAM read speed", s.ram ? s.ram.read.toFixed(1) : "–", s.ram ? `GB/s · Write ${s.ram.write.toFixed(1)} · Copy ${s.ram.copy.toFixed(1)} GB/s` : "not run");
+  h += box("RAM latency", s.ram ? s.ram.latency.toFixed(1) : "–", s.ram ? "nanoseconds (lower is better)" : "");
+  h += group("Graphics (GPU)");
   h += box("GPU compute", s.gpu ? s.gpu.gflops.toLocaleString(undefined,{maximumFractionDigits:0}) : "–", s.gpu ? "GFLOPS (single precision)" : (gpuError || "not run"));
   h += box("GPU memory copy", s.gpu ? s.gpu.gbps.toFixed(1) : "–", s.gpu ? "GB/s" : "");
   $("scoreGrid").innerHTML = h;
@@ -506,7 +589,7 @@ async function benchGpu(progBase, progSpan){
 async function runBench(which){
   setBusy("bench"); stopFlag = false; $("benchNotes").innerHTML = "";
   runLens = null; runLens = benchLens();
-  const plan = which === "all" ? ["single","multi","gpu"] : [which];
+  const plan = which === "all" ? ["single","multi","ram","gpu"] : [which];
   const span = 1/plan.length;
   const notes = [];
   const saved = { type:"benchmark" };
@@ -515,10 +598,12 @@ async function runBench(which){
       const w = plan[i];
       try {
         if (w === "gpu") { lastScores.gpu = await benchGpu(i*span, span); saved.gpu = lastScores.gpu; }
+        else if (w === "ram") { lastScores.ram = await benchRam(i*span, span); saved.ram = lastScores.ram; }
         else { lastScores[w] = await benchCpu(w, i*span, span); saved[w] = lastScores[w]; }
       } catch(e) {
         if (e.message === "stopped") throw e;
         if (w === "gpu") { lastScores.gpu = null; notes.push(["bad", "GPU test skipped: " + e.message]); }
+        else if (w === "ram") { killWorkers(); lastScores.ram = null; notes.push(["bad", "RAM test skipped: " + e.message + "."]); }
         else throw e;
       }
       renderScores();
@@ -526,12 +611,13 @@ async function runBench(which){
     $("benchProg").style.width = "100%";
     $("benchStatus").textContent = "Done." + (hiddenDuringRun ? " (Tab was hidden during the run, so results may be low.)" : "");
     if (hiddenDuringRun) saved.hidden = true;
-    if (saved.single || saved.multi || saved.gpu) saveResult(saved);
+    if (saved.single || saved.multi || saved.ram || saved.gpu) saveResult(saved);
     store.set("lastScores", lastScores);
   } catch(e) {
     killWorkers();
     $("benchStatus").textContent = e.message === "stopped" ? "Stopped." : "Error: " + e.message;
   }
+  if (saved.ram && saved.ram.mb < ramSizes().bw / MB) notes.push(["info", `The browser couldn't set aside the full test block, so the RAM test used ${saved.ram.mb} MB. Close other apps and tabs for a fairer result.`]);
   if (plan.includes("multi") && saved.multi && reportedThreads && saved.multi.threads < reportedThreads) notes.push(["info", `Multi-core used ${saved.multi.threads} of ${reportedThreads} threads (your setting).`]);
   $("benchNotes").innerHTML = notes.map(([c,t]) => `<div class="note ${c}">${esc(t)}</div>`).join("");
   runLens = null;
@@ -541,6 +627,7 @@ $("runAll").onclick = () => runBench("all");
 $("runSingle").onclick = () => runBench("single");
 $("runMulti").onclick = () => runBench("multi");
 $("runGpu").onclick = () => runBench("gpu");
+$("runRam").onclick = () => runBench("ram");
 $("stopBench").onclick = () => { stopFlag = true; };
 
 /* ---------- STRESS ---------- */
@@ -699,8 +786,10 @@ function cleanResult(r){
   if (r.type === "benchmark") {
     const single = cleanCpu(r.single), multi = cleanCpu(r.multi);
     const gpu = (r.gpu && typeof r.gpu === "object" && num(r.gpu.gflops) != null && num(r.gpu.gbps) != null) ? { gflops: r.gpu.gflops, gbps: r.gpu.gbps, name: str(r.gpu.name, 200) } : null;
-    if (!single && !multi && !gpu) return null;
-    if (single) out.single = single; if (multi) out.multi = multi; if (gpu) out.gpu = gpu;
+    const m = r.ram, ram = (m && typeof m === "object" && num(m.read, 0, 1e5) != null && num(m.latency, 0, 1e7) != null)
+      ? { read: m.read, write: num(m.write, 0, 1e5), copy: num(m.copy, 0, 1e5), latency: m.latency, threads: num(m.threads, 1, 4096), mb: num(m.mb, 0, 1e7), latMB: num(m.latMB, 0, 1e7) } : null;
+    if (!single && !multi && !ram && !gpu) return null;
+    if (single) out.single = single; if (multi) out.multi = multi; if (ram) out.ram = ram; if (gpu) out.gpu = gpu;
   } else if (r.type === "stress") {
     const t = r.stress;
     if (!t || typeof t !== "object" || !["cpu","gpu","both"].includes(t.what) || num(t.secs, 0, 1e7) == null) return null;
@@ -711,7 +800,7 @@ function cleanResult(r){
 function allResults(){ const s = store.get("results", null); return Array.isArray(s) ? s.map(cleanResult).filter(Boolean) : memResults; }
 function resultLine(r){
   const f = x => x == null ? "–" : Math.round(x).toLocaleString();
-  if (r.type === "benchmark") { const a = []; if (r.single) a.push("Single " + f(r.single.score)); if (r.multi) a.push(`Multi ${f(r.multi.score)}` + (r.multi.threads ? ` (${r.multi.threads} thr)` : "")); if (r.gpu) a.push(`GPU ${f(r.gpu.gflops)} GFLOPS, ${r.gpu.gbps.toFixed(1)} GB/s`); return a.join(" · "); }
+  if (r.type === "benchmark") { const a = []; if (r.single) a.push("Single " + f(r.single.score)); if (r.multi) a.push(`Multi ${f(r.multi.score)}` + (r.multi.threads ? ` (${r.multi.threads} thr)` : "")); if (r.ram) a.push(`RAM read ${r.ram.read.toFixed(1)}` + (r.ram.write != null ? `, write ${r.ram.write.toFixed(1)}` : "") + (r.ram.copy != null ? `, copy ${r.ram.copy.toFixed(1)}` : "") + ` GB/s, ${r.ram.latency.toFixed(1)} ns`); if (r.gpu) a.push(`GPU ${f(r.gpu.gflops)} GFLOPS, ${r.gpu.gbps.toFixed(1)} GB/s`); return a.join(" · "); }
   if (r.type === "stress") return `${({cpu:"CPU", gpu:"GPU", both:"CPU + GPU"})[r.stress.what]} for ${fmtTime(r.stress.secs)}` + (r.stress.cpuEnd != null ? ` · CPU ended at ${r.stress.cpuEnd}%` : "") + (r.stress.gpuEnd != null ? ` · GPU ended at ${r.stress.gpuEnd}%` : "");
   return "";
 }

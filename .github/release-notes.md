@@ -1,3 +1,8 @@
+<!-- Changes for the next release (version not set yet). Turn this into the release notes when releasing. -->
+### New since 1.0.0
+- RAM test: read, write and copy speed (GB/s) using every thread on a memory block far larger than the CPU cache, and random-access latency (nanoseconds). Included in **Run all**, or run it alone with the new **RAM** button. CPU and GPU scores are unchanged, so older results still compare.
+- Scores are grouped into Processor, Memory and Graphics rows.
+
 ## Silicon Sprint 1.0.0
 
 **Use it online:** [noelchan127.github.io/silicon-sprint](https://noelchan127.github.io/silicon-sprint/). It works offline after your first visit, and your browser can install it as an app.

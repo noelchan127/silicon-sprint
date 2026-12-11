@@ -1,7 +1,7 @@
 {
   "name": "Silicon Sprint",
   "short_name": "Silicon Sprint",
-  "description": "CPU & GPU benchmark and stress test",
+  "description": "CPU, RAM & GPU benchmark and stress test",
   "id": "./",
   "start_url": "./",
   "scope": "./",

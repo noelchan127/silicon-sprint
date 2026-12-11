@@ -44,6 +44,10 @@ try {
   const scores = await page.evaluate(() => lastScores);
   check(scores.single && scores.single.score > 0, "CPU single-core score > 0");
   check(scores.multi && scores.multi.score > 0, "CPU multi-core score > 0");
+  const ram = scores.ram;
+  check(ram && ram.read > 0 && ram.write > 0 && ram.copy > 0, "RAM read, write and copy speeds > 0");
+  check(ram && ram.latency > 1 && ram.latency < 5000, "RAM latency is a plausible number of nanoseconds");
+  check(await page.evaluate(() => activeWorkers.length === 0), "no background threads left after the RAM test");
   const hasGpu = await page.evaluate(async () => !!(navigator.gpu && await navigator.gpu.requestAdapter()));
   if (hasGpu) check(scores.gpu && scores.gpu.gflops > 0 && scores.gpu.gbps > 0, "GPU scores > 0");
   else console.log("SKIP GPU scores (no WebGPU adapter on this machine)");
@@ -68,13 +72,14 @@ try {
     { date: "2026-01-01T00:00:00Z", type: "<img src=x onerror=window.PWNED=1>", device: { name: "a", os: "b", browser: "c" }, single: { score: 5 } },
     { date: "2026-01-02T00:00:00Z", type: "benchmark", device: { name: "a", os: "b", browser: "c", threads: "<img src=x onerror=window.PWNED=2>" }, single: { score: 5 } },
     { date: "2026-01-03T00:00:00Z", type: "stress", device: { name: "a", os: "b", browser: "c" } },
+    { date: "2026-01-04T00:00:00Z", type: "benchmark", device: { name: "a", os: "b", browser: "c" }, ram: { read: "<img src=x onerror=window.PWNED=3>", latency: 80 } },
     "junk",
   ] }));
   await page.click("button[data-tab=results]");
   await page.setInputFiles("#importRes", file);
   await page.waitForTimeout(800);
   check(!(await page.evaluate(() => window.PWNED)), "imported file can't run code");
-  check((await page.innerText("#resMsg")).includes("Skipped 3"), "invalid imported entries are skipped");
+  check((await page.innerText("#resMsg")).includes("Skipped 4"), "invalid imported entries are skipped");
   await page.reload(); await page.waitForTimeout(800); await page.click("button[data-tab=results]");
   check((await page.locator("#resTable tr").count()) >= 3, "Results tab still works after import and reload");
 
