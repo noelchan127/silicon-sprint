@@ -151,7 +151,7 @@ a{color:var(--accent)}
     <h2 style="margin-top:18px">What the tests do</h2>
     <ul>
       <li><b>CPU single-core / multi-core:</b> three workloads (whole-number maths, decimal maths, and memory access), run on one thread and then on every thread. The score is the geometric mean of the three. Scores are scaled so one core of the reference machine (a cloud server core, in Chrome) scores about 1000.</li>
-      <li><b>RAM:</b> read, write and copy speed (GB/s) using every thread on a block of memory much larger than the processor's cache, and latency (nanoseconds, lower is better): how long one random memory access takes. Speeds are lower than in native tools such as AIDA64 because browser code adds overhead, but they are fine for comparing devices with this page.</li>
+      <li><b>RAM:</b> read, write and copy speed (GB/s) using every thread on a block of memory much larger than the processor's cache, and latency (nanoseconds, lower is better): how long one random memory access takes. Latency runs on up to four threads at once and reports the fastest, because the system may put some of them on slower efficiency cores. Speeds are lower than in native tools such as AIDA64 because browser code adds overhead, but they are fine for comparing devices with this page.</li>
       <li><b>GPU:</b> uses WebGPU to measure raw compute speed (GFLOPS, billions of calculations per second) and memory copy speed (GB/s).</li>
       <li><b>Stress test:</b> sustained full load with a live speed graph to reveal throttling.</li>
     </ul>
@@ -307,6 +307,12 @@ function rateBetween(a, b){
   for (let i=0;i<a.length;i++) if (a[i] && b[i] && b[i].t > a[i].t) r += (b[i].c - a[i].c) / ((b[i].t - a[i].t) / 1000);
   return r;
 }
+/** The fastest single thread's units per second between two snapshots. */
+function bestRateBetween(a, b){
+  let r = 0;
+  for (let i=0;i<a.length;i++) if (a[i] && b[i] && b[i].t > a[i].t) r = Math.max(r, (b[i].c - a[i].c) / ((b[i].t - a[i].t) / 1000));
+  return r;
+}
 async function waitMs(ms, onTick){
   const t0 = performance.now();
   while (performance.now() - t0 < ms) { if (stopFlag) throw new Error("stopped"); await sleep(Math.min(100, ms - (performance.now()-t0) + 1)); onTick && onTick(); }
@@ -320,7 +326,7 @@ async function runCpu(count, test, warmMs, measureMs, onProgress, opts){
     const a = meter.snap();
     await waitMs(measureMs, prog);
     const b = meter.snap();
-    return rateBetween(a, b);
+    return opts && opts.best ? bestRateBetween(a, b) : rateBetween(a, b);
   } finally { killWorkers(); }
 }
 
@@ -328,8 +334,9 @@ async function runCpu(count, test, warmMs, measureMs, onProgress, opts){
 /* Bandwidth: every thread streams through its own block, and together the blocks are far larger than any
    CPU cache, so the speed is set by the RAM. Read sums the block in JS; write (fill) and copy (set) use the
    browser's built-in memory routines. Copy counts the bytes read plus the bytes written.
-   Latency: one thread follows a random chain through a large block, one 64-byte cache line per step, so each
-   step must wait for RAM. Counts are in bytes (bandwidth) or steps (latency). */
+   Latency: up to 4 threads each follow a random chain through their own share of a large block, one 64-byte
+   cache line per step, so each step must wait for RAM; the fastest thread counts (the others may be on slower
+   efficiency cores). Counts are in bytes (bandwidth) or steps (latency). */
 const RAM_WORKER_SRC = `
 let sink=0;
 function report(c,t){postMessage({c:c,t:t,s:sink&1});}
@@ -338,9 +345,17 @@ onmessage=e=>{
   try{ buf=new ArrayBuffer(d.bytes); }catch(err){ postMessage({err:"not enough free memory for a "+Math.round(d.bytes/1048576)+" MB test block"}); return; }
   if(d.test==="lat"){
     const LINE=16, lines=(d.bytes/64)|0, a=new Int32Array(buf);
-    const perm=new Int32Array(lines); for(let i=0;i<lines;i++)perm[i]=i;
-    let r=(Math.random()*4294967296)>>>0;
-    for(let i=lines-1;i>0;i--){ r^=r<<13; r^=r>>>17; r^=r<<5; const j=(r>>>0)%i; const x=perm[i]; perm[i]=perm[j]; perm[j]=x; }   // one random cycle through every line
+    // Visit every line once, in one cycle: 2 MB areas in random order, and the lines inside each area in
+    // random order. Keeping the jumps inside 2 MB areas (like native latency tools) means the result is the
+    // RAM's delay, not mostly the extra address-lookup cost of jumping anywhere in a huge block.
+    const WIN=32768, wins=Math.ceil(lines/WIN), perm=new Int32Array(lines), order=new Int32Array(wins);
+    let r=((Math.random()*4294967296)>>>0)||1; const rnd=n=>{ r^=r<<13; r^=r>>>17; r^=r<<5; return (r>>>0)%n; };
+    for(let w=0;w<wins;w++)order[w]=w;
+    for(let i=wins-1;i>0;i--){ const j=rnd(i+1),x=order[i]; order[i]=order[j]; order[j]=x; }
+    let k=0;
+    for(let w=0;w<wins;w++){ const s0=order[w]*WIN, s1=Math.min(s0+WIN,lines), k0=k;
+      for(let i=s0;i<s1;i++)perm[k++]=i;
+      for(let i=k-1;i>k0;i--){ const j=k0+rnd(i-k0+1),x=perm[i]; perm[i]=perm[j]; perm[j]=x; } }
     for(let i=0;i<lines;i++) a[perm[i]*LINE]=perm[(i+1)%lines]*LINE;
     let idx=0,c=0,last=performance.now(); report(0,last);
     for(;;){ for(let k=0;k<20000;k++) idx=a[idx]; c+=20000; sink+=idx; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
@@ -372,7 +387,7 @@ async function runRamTest(count, test, total, L, onProgress){
   for (;;) {
     const per = Math.max(2*MB, Math.floor(total / count / MB) * MB);
     try {
-      const rate = await runCpu(count, test, L.warm, test === "lat" ? L.meas : L.meas*0.6, onProgress, { url: getRamWorkerURL(), msg: { bytes: per }, waitMs: 20000 });
+      const rate = await runCpu(count, test, L.warm, test === "lat" ? L.meas : L.meas*0.6, onProgress, { url: getRamWorkerURL(), msg: { bytes: per }, waitMs: 20000, best: test === "lat" });
       return { rate, bytes: per * count };
     } catch(e) {
       if (!e.alloc || total <= 32*MB) throw e;
@@ -386,8 +401,9 @@ async function benchRam(progBase, progSpan){
   const res = { threads: n };
   for (let i=0;i<steps.length;i++){
     const [t, name] = steps[i];
-    $("benchStatus").textContent = `RAM: ${name}` + (t === "lat" ? " (1 thread)…" : ` on ${n} thread${n>1?"s":""}…`);
-    const r = await runRamTest(t === "lat" ? 1 : n, t, t === "lat" ? sz.lat : sz.bw, L, p => $("benchProg").style.width = (100*(progBase + progSpan*(i+p)/steps.length))+"%");
+    const latThreads = Math.min(4, n);   // several chains at once; the fastest is the one Windows put on a performance core
+    $("benchStatus").textContent = `RAM: ${name}` + (t === "lat" ? "…" : ` on ${n} thread${n>1?"s":""}…`);
+    const r = await runRamTest(t === "lat" ? latThreads : n, t, t === "lat" ? sz.lat : sz.bw, L, p => $("benchProg").style.width = (100*(progBase + progSpan*(i+p)/steps.length))+"%");
     if (t === "lat") { res.latency = r.rate > 0 ? 1e9 / r.rate : null; res.latMB = Math.round(r.bytes / MB); }
     else { res[t] = r.rate / 1e9; res.mb = Math.round(r.bytes / MB); }
     await sleep(300);
@@ -541,7 +557,7 @@ function renderScores(){
   h += box("Multi ÷ single", s.single && s.multi ? (s.multi.score/s.single.score).toFixed(1)+"×" : "–", "how many single cores' worth");
   h += group("Memory (RAM)");
   h += box("RAM read speed", s.ram ? s.ram.read.toFixed(1) : "–", s.ram ? `GB/s · Write ${s.ram.write.toFixed(1)} · Copy ${s.ram.copy.toFixed(1)} GB/s` : "not run");
-  h += box("RAM latency", s.ram ? s.ram.latency.toFixed(1) : "–", s.ram ? "nanoseconds (lower is better)" : "");
+  h += box("RAM latency", s.ram ? s.ram.latency.toFixed(1) : "–", s.ram ? "nanoseconds, random access (lower is better)" : "");
   h += group("Graphics (GPU)");
   h += box("GPU compute", s.gpu ? s.gpu.gflops.toLocaleString(undefined,{maximumFractionDigits:0}) : "–", s.gpu ? "GFLOPS (single precision)" : (gpuError || "not run"));
   h += box("GPU memory copy", s.gpu ? s.gpu.gbps.toFixed(1) : "–", s.gpu ? "GB/s" : "");
