@@ -27,4 +27,10 @@ CPU and GPU scores are measured exactly as before, so results from 1.0.0 still c
 ### For the next release
 - About section: new link to all my apps at [noelchan127.github.io](https://noelchan127.github.io/)
 - Results tab: benchmarks and stress tests are now in separate tables, with every figure in its own column (grouped into Processor, Memory and Graphics) so devices are easy to compare row by row. The best figure in each column is shown in green, and stress-test end speeds are coloured green, amber or red by how much the device throttled.
+- Fixed: if the browser's storage was full, new results silently disappeared; they're now kept until the tab is closed, with a warning.
+- Fixed: if the GPU crashed partway through a stress test, it was reported (and saved) as heavy throttling. It's now reported as "stopped".
+- Fixed: a result finishing while the Results tab was open didn't show until you switched tabs.
+- Fixed: damaged saved scores in the browser could stop the page from starting properly.
+- Stress results under 45 seconds are no longer colour-coded, since they're too short to judge throttling.
+- A GPU reset by the system can no longer leave a test stuck waiting.
 - Stress test: "(space heater mode)" added to the title, and a light-hearted note, with a clear warning not to actually use it to heat a room.

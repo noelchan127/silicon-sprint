@@ -146,13 +146,13 @@ a{color:var(--accent)}
       <button class="btn danger" id="clearRes">Delete all</button>
       <span class="small muted" id="resMsg"></span>
     </div>
-    <div id="storageWarn" class="note bad" style="display:none">This browser isn't letting the page save anything (private browsing or a strict setting), so results will be lost when you close this tab. Use <b>Export file</b> to keep them.</div>
+    <div id="storageWarn" class="note bad" style="display:none">This browser isn't letting the page save (private browsing, a strict setting, or its storage is full), so new results will be lost when you close this tab. Use <b>Export file</b> to keep them.</div>
     <p class="muted" id="resEmpty" style="margin-top:12px">No saved results yet.</p>
     <div id="resBenchWrap"><h3 class="resh">Benchmarks</h3>
       <p class="small muted" style="margin:0 0 6px">The best figure in each column is shown in green. Higher is better, except latency, where lower is better.</p>
       <div style="overflow-x:auto"><table class="res" id="resTable"></table></div></div>
     <div id="resStressWrap"><h3 class="resh">Stress tests</h3>
-      <p class="small muted" style="margin:0 0 6px">"End" is the speed at the end of the test as a share of the starting speed: green held up (93% or more), amber is mild throttling, red is clear throttling (below 85%).</p>
+      <p class="small muted" style="margin:0 0 6px">"End" is the speed at the end of the test as a share of the starting speed: green held up (93% or more), amber is mild throttling, red is clear throttling (below 85%). Runs under 45 seconds are too short to judge, so they stay grey.</p>
       <div style="overflow-x:auto"><table class="res" id="resStress"></table></div></div>
   </div>
 </section>
@@ -540,8 +540,10 @@ async function gpuChecked(d, fn){
   if (v) throw new Error("the GPU rejected the test setup (" + v.message + ")");
   return r;
 }
+/** A promise that fails if the GPU is reset, so no test waits forever for work a lost GPU will never finish. */
+function lostGuard(d){ const p = d.lost.then(i => { throw new Error("the GPU was reset by the system" + (i && i.message ? " (" + i.message + ")" : "")); }); p.catch(() => {}); return p; }
 async function makeFmaKernel(g){
-  const d = g.device;
+  const d = g.device, lost = lostGuard(d);
   const { out, uni, pipe, bg } = await gpuChecked(d, () => {
     const out = d.createBuffer({size: GPU_THREADS*16, usage: GPUBufferUsage.STORAGE});
     const uni = d.createBuffer({size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
@@ -554,7 +556,7 @@ async function makeFmaKernel(g){
   function submit(){
     const enc = d.createCommandEncoder(); const pass = enc.beginComputePass(); pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(GPU_GROUPS); pass.end();
     d.queue.submit([enc.finish()]); const flops = GPU_THREADS * iters * FLOPS_PER_ITER;
-    return d.queue.onSubmittedWorkDone().then(() => ({ t: performance.now(), flops }));
+    return Promise.race([d.queue.onSubmittedWorkDone(), lost]).then(() => ({ t: performance.now(), flops }));
   }
   async function dispatch(){ const t0 = performance.now(); const r = await submit(); return { ms: r.t - t0, flops: r.flops }; }
   // Tune iterations so one dispatch takes ~30 ms (short enough to avoid driver timeouts).
@@ -598,7 +600,7 @@ async function measurePump(k, warmMs, ms, onProgress){
   return tLast > tA ? work / ((tLast - tA) / 1000) : 0;
 }
 async function makeCopyKernel(g){
-  const d = g.device;
+  const d = g.device, lost = lostGuard(d);
   const size = Math.min(64*1024*1024, d.limits.maxBufferSize);
   const { a, b } = await gpuChecked(d, () => ({
     a: d.createBuffer({size, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST}),
@@ -607,7 +609,7 @@ async function makeCopyKernel(g){
   function submit(){
     const enc = d.createCommandEncoder(); for (let i=0;i<reps;i++) enc.copyBufferToBuffer(i%2?b:a, 0, i%2?a:b, 0, size);
     d.queue.submit([enc.finish()]); const bytes = 2 * size * reps;   // each copy reads and writes `size` bytes
-    return d.queue.onSubmittedWorkDone().then(() => ({ t: performance.now(), flops: bytes }));
+    return Promise.race([d.queue.onSubmittedWorkDone(), lost]).then(() => ({ t: performance.now(), flops: bytes }));
   }
   async function tune(){   // aim for ~15 ms per batch so queueing overhead doesn't matter
     for (let k=0;k<8;k++){ if (stopFlag) throw new Error("stopped"); const t0 = performance.now(); await submit(); const ms = performance.now()-t0; if (ms >= 10 || reps >= 512) break; reps = Math.min(512, Math.max(reps*2, Math.round(reps*15/Math.max(ms,0.3)))); }
@@ -627,7 +629,7 @@ function renderScores(){
   let h = "";
   h += group("Processor (CPU)");
   h += box("CPU single-core", f(s.single && s.single.score), s.single ? `Int ${f(s.single.int)} · Float ${f(s.single.float)} · Mem ${f(s.single.mem)}` : "not run");
-  h += box("CPU multi-core", f(s.multi && s.multi.score), s.multi ? `Int ${f(s.multi.int)} · Float ${f(s.multi.float)} · Mem ${f(s.multi.mem)} · ${s.multi.threads} threads` : "not run");
+  h += box("CPU multi-core", f(s.multi && s.multi.score), s.multi ? `Int ${f(s.multi.int)} · Float ${f(s.multi.float)} · Mem ${f(s.multi.mem)}` + (s.multi.threads ? ` · ${s.multi.threads} threads` : "") : "not run");
   h += box("Multi ÷ single", s.single && s.multi ? (s.multi.score/s.single.score).toFixed(1)+"×" : "–", "how many single cores' worth");
   h += group("Memory (RAM)");
   const d1 = x => typeof x === "number" ? x.toFixed(1) : "–";
@@ -772,6 +774,7 @@ function stressSummary(final){
   const notes = [];
   const evalArr = (arr, name) => {
     const b = baseline(arr), pct = endPct(arr); if (pct == null) return;
+    if (name === "GPU" && stress.gpuErr) { h += box("GPU now", "–", "stopped (see below)"); return; }   // a crash, not throttling
     const minV = Math.min(...arr.slice(2)) / b * 100;
     h += box(name + " now", Math.round(pct) + "%", "lowest " + Math.round(minV) + "% of start");
     if (final && arr.length >= 45) {
@@ -853,13 +856,13 @@ async function runStress(){
     $("stressStatus").textContent = e.message === "stopped" ? "Stopped." : "Error: " + e.message;
   }
   gpuStop = true; killWorkers();
-  if (gpuDone) await gpuDone;
+  if (gpuDone) await Promise.race([gpuDone, sleep(5000)]);   // never let a stuck GPU keep the page busy
   if (kernel) try { kernel.destroy(); } catch(e) {}
   drawStress(); stressSummary(true);
   const secs = Math.round(stress.elapsed || 0);
   if (secs >= 10) {
     const pct = a => { const p = endPct(a); return p == null ? null : Math.round(p); };
-    saveResult({ type:"stress", stress: { what, secs, cpuEnd: pct(stress.cpu), gpuEnd: pct(stress.gpu), cpuStart: Math.round(baseline(stress.cpu))||null, gpuStart: Math.round(baseline(stress.gpu))||null }, hidden: stress.hidden || undefined });
+    saveResult({ type:"stress", stress: { what, secs, cpuEnd: pct(stress.cpu), gpuEnd: stress.gpuErr ? null : pct(stress.gpu), cpuStart: Math.round(baseline(stress.cpu))||null, gpuStart: Math.round(baseline(stress.gpu))||null }, hidden: stress.hidden || undefined });
   }
   setBusy(null);
 }
@@ -870,12 +873,14 @@ $("stopStress").onclick = () => { stopFlag = true; };
 function deviceSummary(){ const p = platformText(); return { name: $("devName").value.trim() || "", os: p.os, browser: p.browser, threads: reportedThreads, gpu: gpu ? gpuName(gpu) : (/^(Checking|WebGPU not available)/.test(gpuInfoText) ? "" : gpuInfoText) }; }
 function saveResult(r){
   r.date = new Date().toISOString(); r.device = deviceSummary(); r.version = VERSION;
-  const all = store.get("results", []); all.unshift(r); if (all.length > 300) all.length = 300;
-  if (!store.set("results", all)) { memResults.unshift(r); }
+  const all = allResults().slice(); all.unshift(cleanResult(r) || r); if (all.length > 300) all.length = 300;
+  setResults(all);
+  if ($("tab-results").classList.contains("active")) renderResults();   // a run can finish while the Results tab is open
 }
 const memResults = [];
+let resultsInMemory = false;   // true once the browser refused to store results (private browsing, or storage full)
 /** Save the whole results list; if the browser won't store it, keep it in memory for this visit instead. */
-function setResults(a){ a = a.slice(); if (!store.set("results", a)) { memResults.length = 0; memResults.push(...a); } }   // copy first: `a` may be memResults itself
+function setResults(a){ a = a.slice(); if (!store.set("results", a)) { resultsInMemory = true; memResults.length = 0; memResults.push(...a); } }   // copy first: `a` may be memResults itself
 /* Saved and imported results are rebuilt field by field from known shapes, so a damaged or
    doctored file can't put unexpected text or code on the page or break the Results tab. */
 const num = (x, lo=0, hi=1e12) => (typeof x === "number" && isFinite(x) && x >= lo && x <= hi) ? x : null;
@@ -904,7 +909,7 @@ function cleanResult(r){
   } else return null;
   return out;
 }
-function allResults(){ const s = store.get("results", null); return Array.isArray(s) ? s.map(cleanResult).filter(Boolean) : memResults; }
+function allResults(){ if (resultsInMemory) return memResults; const s = store.get("results", null); return Array.isArray(s) ? s.map(cleanResult).filter(Boolean) : memResults; }
 function resultLine(r){
   const f = x => x == null ? "–" : Math.round(x).toLocaleString();
   if (r.type === "benchmark") { const a = []; if (r.single) a.push("Single " + f(r.single.score)); if (r.multi) a.push(`Multi ${f(r.multi.score)}` + (r.multi.threads ? ` (${r.multi.threads} thr)` : "")); if (r.ram) a.push(`RAM read ${r.ram.read.toFixed(1)}` + (r.ram.write != null ? `, write ${r.ram.write.toFixed(1)}` : "") + (r.ram.copy != null ? `, copy ${r.ram.copy.toFixed(1)}` : "") + ` GB/s, ${r.ram.latency.toFixed(1)} ns`); if (r.gpu) a.push(`GPU ${f(r.gpu.gflops)} GFLOPS, ${r.gpu.gbps.toFixed(1)} GB/s`); return a.join(" · "); }
@@ -943,20 +948,22 @@ function renderResults(){
         return `<td class="${cls}${c.best != null && fmt(x, c.d) === fmt(c.best, c.d) ? " best" : ""}">${esc(fmt(x, c.d))}${sub ? `<br><span class="small muted">${esc(sub)}</span>` : ""}</td>`; }).join("")
       + delCell(i) + `</tr>`).join("");
   // Stress tests: start speed and how much of it was left at the end, for CPU and GPU separately.
-  const endCell = (p, gs) => { if (p == null) return `<td class="num${gs ? " gs" : ""} muted">–</td>`;
+  const endCell = (p, gs, secs) => { if (p == null) return `<td class="num${gs ? " gs" : ""} muted">–</td>`;
+    if (secs < 45) return `<td class="num${gs ? " gs" : ""} muted" title="Too short to judge throttling">${esc(Math.round(p))}%</td>`;
     const c = p >= 93 ? "ok" : p >= 85 ? "warn" : "bad"; return `<td class="num${gs ? " gs" : ""}"><span class="${c}">${esc(Math.round(p))}%</span></td>`; };
   const startCell = (x, gs) => `<td class="num${gs ? " gs" : ""}${x == null ? " muted" : ""}">${x == null ? "–" : esc(Math.round(x).toLocaleString())}</td>`;
   $("resStress").innerHTML = `<tr><th rowspan="2">Date</th><th rowspan="2">Device</th><th rowspan="2" class="gs">Load</th><th rowspan="2" class="num">Duration</th><th colspan="2" class="grp gs">CPU</th><th colspan="2" class="grp gs">GPU</th><th rowspan="2"></th></tr>
     <tr><th class="num gs">Start<br><span class="u">points</span></th><th class="num">End</th><th class="num gs">Start<br><span class="u">GFLOPS</span></th><th class="num">End</th></tr>`
     + str.map(([r,i]) => { const t = r.stress; return `<tr>${dateCell(r)}${devCell(r)}<td class="gs">${esc(({cpu:"CPU", gpu:"GPU", both:"CPU + GPU"})[t.what])}</td><td class="num">${esc(fmtTime(t.secs))}</td>`
-      + startCell(t.cpuStart, true) + endCell(t.cpuEnd) + startCell(t.gpuStart, true) + endCell(t.gpuEnd) + delCell(i) + `</tr>`; }).join("");
+      + startCell(t.cpuStart, true) + endCell(t.cpuEnd, false, t.secs) + startCell(t.gpuStart, true) + endCell(t.gpuEnd, false, t.secs) + delCell(i) + `</tr>`; }).join("");
   $("tab-results").querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const a = allResults(); a.splice(+b.dataset.del, 1); setResults(a); renderResults(); });
 }
-function flash(t){ $("resMsg").textContent = t; setTimeout(() => $("resMsg").textContent = "", 3000); }
+let flashTimer = 0;
+function flash(t){ $("resMsg").textContent = t; clearTimeout(flashTimer); flashTimer = setTimeout(() => $("resMsg").textContent = "", 4000); }
 $("copyRes").onclick = async () => {
   const txt = allResults().map(r => `${new Date(r.date).toLocaleString()} | ${r.device.name || "(unnamed)"} (${r.device.os}, ${r.device.browser}) | ${r.type} | ${resultLine(r)}`).join("\n");
   try { await navigator.clipboard.writeText(txt || "No results"); flash("Copied."); }
-  catch(e) { const ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); flash("Copied."); } catch(_) { flash("Copy failed."); } ta.remove(); }
+  catch(e) { const ta = document.createElement("textarea"); ta.value = txt || "No results"; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); flash("Copied."); } catch(_) { flash("Copy failed."); } ta.remove(); }
 };
 $("exportRes").onclick = () => {
   const blob = new Blob([JSON.stringify({ app:"silicon-sprint", version: VERSION, results: allResults() }, null, 2)], {type:"application/json"});
@@ -977,7 +984,7 @@ $("importRes").onchange = async e => {
   } catch(err) { flash("Could not read that file: " + err.message); }
   e.target.value = "";
 };
-$("clearRes").onclick = () => { if (confirm("Delete all saved results on this device?")) { store.set("results", []); memResults.length = 0; renderResults(); } };
+$("clearRes").onclick = () => { if (confirm("Delete all saved results on this device?")) { setResults([]); renderResults(); } };
 
 /* ---------- web version (GitHub Pages) ----------
    Only when served over https (or localhost for testing): add the app manifest and icons, and register
@@ -992,6 +999,8 @@ if (location.protocol === "https:" || location.hostname === "localhost" || locat
 /* ---------- init ---------- */
 function redrawAll(){ drawStress(); }
 window.addEventListener("resize", redrawAll);
+{ const c = cleanResult(Object.assign({ type: "benchmark", date: new Date().toISOString(), device: {} }, lastScores));
+  lastScores = c ? { single: c.single, multi: c.multi, ram: c.ram, gpu: c.gpu } : {}; }
 renderDevInfo(); renderScores(); showBattery();
 // Drop saved core-scan results from earlier test builds (feature removed).
 (() => { const a = store.get("results", null); if (a && a.some(r => r.type === "scan")) store.set("results", a.filter(r => r.type !== "scan")); try { localStorage.removeItem("ocgb_lastScan"); } catch(e) {} })();

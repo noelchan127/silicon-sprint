@@ -143,6 +143,34 @@ try {
   check(rowsAfterImport === 1 && rowsAfterDelete === 0, "import and delete work when browser storage is blocked");
   await priv.close();
 
+  // Browser storage full: new results are kept for the visit instead of disappearing.
+  const full = await browser.newPage(); const fullErrors = []; full.on("pageerror", e => fullErrors.push(e.message));
+  await full.addInitScript(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function(k, v){ if (k === "ocgb_results") throw new DOMException("full", "QuotaExceededError"); return set.call(this, k, v); };
+    set.call(localStorage, "ocgb_results", JSON.stringify([{ type: "benchmark", date: "2026-01-01T00:00:00.000Z", device: { name: "old" }, single: { score: 10 } }])); });
+  await full.goto(page_url); await full.waitForTimeout(300);
+  check(await full.evaluate(() => { saveResult({ type: "benchmark", single: { score: 1234 } }); const a = allResults(); return a.length === 2 && a[0].single.score === 1234; }), "new results aren't lost when browser storage is full");
+  await full.close();
+  // Damaged "last scores" in browser storage don't stop the page starting or inject markup.
+  const bad = await browser.newPage(); const badErrors = []; bad.on("pageerror", e => badErrors.push(e.message));
+  await bad.addInitScript(() => { try { localStorage.setItem("ocgb_lastScores", JSON.stringify({ gpu: { gflops: "<img src=x onerror=window.PWNED=9>" }, multi: { score: 5, threads: "<b id=inj>x</b>" }, ram: 7 })); } catch(e) {} });
+  await bad.goto(page_url); await bad.waitForTimeout(500);
+  check(badErrors.length === 0 && await bad.evaluate(() => !window.PWNED && !document.getElementById("inj") && $("scoreGrid").textContent.includes("CPU multi-core") && $("devInfo").textContent.includes("Browser")),
+    "damaged saved scores don't break the page" + (badErrors.length ? ": " + badErrors.join(" | ") : ""));
+  await bad.evaluate(() => localStorage.removeItem("ocgb_lastScores")); await bad.close();
+
+  // A GPU that stops mid-stress-test is reported as stopped, not as throttling, and isn't saved as a throttled result.
+  check(await page.evaluate(() => { stress = { cpu: [], gpu: Array(60).fill(100).concat(Array(30).fill(0)), gpuErr: "GPU load stopped: test", elapsed: 90, dur: 0 };
+    const notes = stressSummary(true); return !notes.some(([, t]) => /throttling/.test(t)) && $("stressGrid").textContent.includes("stopped"); }),
+    "a GPU that stops mid-test isn't reported as throttling");
+  // A result that finishes while the Results tab is open shows up straight away; a short stress run isn't colour-coded.
+  check(await page.evaluate(() => { document.querySelector("button[data-tab=results]").click(); const before = document.querySelectorAll("#resStress [data-del]").length;
+    saveResult({ type: "stress", stress: { what: "cpu", secs: 20, cpuEnd: 50, gpuEnd: null, cpuStart: 1000, gpuStart: null } });
+    const rows = document.querySelectorAll("#resStress [data-del]").length, cell = [...document.querySelectorAll("#resStress td")].find(td => td.textContent.trim() === "50%");
+    return rows === before + 1 && cell && !cell.querySelector(".bad"); }), "Results tab updates when a run finishes, and short stress runs aren't colour-coded");
+  // If the GPU is reset by the system, a waiting GPU test gives up instead of hanging.
+  check(await page.evaluate(async () => { const g = await initGpu(); if (!g) return true; const k = await makeFmaKernel(g);
+    g.device.destroy(); const r = await Promise.race([k.dispatch().then(() => "done", () => "failed"), sleep(4000).then(() => "hung")]); return r !== "hung"; }),
+    "a GPU reset can't leave a test waiting forever");
   check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
   check(requests.length === 0, "no network requests" + (requests.length ? ": " + requests.join(", ") : ""));
 
