@@ -20,6 +20,12 @@ Read this first, whichever AI tool you are (Claude, Codex, Gemini, etc.). `CLAUD
 - Scores: about 1000 per CPU test = one core of the reference machine (`SCALE` constants). Changing workloads or `SCALE` breaks comparison with older results: note it in the release notes.
 - A per-core-type (P/E/LP-E) "core scan" was tried and removed because a web page can't control which core runs a thread, so results were unreliable. Don't re-add it without a native helper.
 - Browser storage keys use the prefix `ocgb_` (from the old name). Keep it, or saved results are lost.
+- Results tab (since 1.2.0): two tables, Benchmarks (one column per figure, grouped Processor/Memory/Graphics, best per column in green) and Stress tests (start speed and End % per CPU/GPU, coloured at 93%/85% by the rounded figure, grey under 45 s, "stopped" if the GPU failed). Column definitions are `BENCH_COLS`/`SORT_KEYS`.
+  - Sorting: clicking a heading sorts (best first, again to reverse); missing figures always last; ties newest first. Stored as `ocgb_resSort`.
+  - Baseline: the **Set baseline** button beside a device name compares every other benchmark with it (% of baseline; latency inverted so >100% is always better). Identified by date + device name, kept in memory (`baselineKey`, works with storage blocked) and stored as `ocgb_baseline`; cleared when that result is deleted.
+  - Delete buttons carry the result's position in the saved list (`data-del`), not the row's position, so they stay correct after sorting. After a redraw, keyboard focus is put back on the pressed button.
+  - Number/date formatting uses the shared `NUM_FMT`/`DATE_FMT`/`TIME_FMT` formatters; creating one per cell made 300 results slow to draw.
+  - Storage full or blocked: `setResults` falls back to `memResults` (`resultsInMemory`) and goes back to browser storage once a save succeeds.
 - Saved and imported results go through `cleanResult`, which rebuilds each record from known fields. Anything shown in the Results table must come from a cleaned record and go through `esc`; if you add a field to results, add it to `cleanResult` too. The page may be served from the shared noelchan127.github.io origin, so treat imported files as untrusted.
 
 ## Making a change
@@ -34,6 +40,10 @@ Read this first, whichever AI tool you are (Claude, Codex, Gemini, etc.). `CLAUD
 - Agent sessions can't push tags or use the releases API; the workflow does both.
 - Check the run succeeded and the release has the file, then tell the owner.
 
+## README screenshots
+- `docs/screenshots/*.png` are made from example data by `docs/screenshots/make-screenshots.mjs` (see its header for how to run it). Regenerate them when the Benchmark, Stress test or Results tab looks noticeably different, and keep the README's note that they show example results.
+
 ## Gotchas
+- If the release run's **pages** job fails (e.g. "Fetching artifact metadata failed"), don't use "re-run failed jobs": the retry finds two `github-pages` artifacts and fails again. Start a fresh "Check and release" run with release ticked instead; it skips the existing release and only redeploys the site.
 - Use `gh api` (REST) rather than GraphQL `gh` commands, which may be blocked in agent sessions.
 - GitHub Pages is set to "GitHub Actions" as its source (Settings → Pages). Leave it that way.
