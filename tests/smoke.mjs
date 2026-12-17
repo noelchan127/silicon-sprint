@@ -201,6 +201,20 @@ try {
   check(await page.evaluate(() => resultLine({ type: "stress", stress: { what: "both", secs: 300, cpuStart: 8800, cpuEnd: 81, gpuStart: 1600, gpuEnd: null, gpuStopped: true } }).includes("CPU started at 8,800 pts, ended at 81% · GPU started at 1,600 GFLOPS, then stopped")),
     "copied stress results include start speeds and a stopped GPU");
   check(await page.evaluate(() => { const m = () => document.querySelector("meta[name=theme-color]").content, a = m(); $("themeBtn").click(); const b = m(); $("themeBtn").click(); return a !== b && m() === a; }), "title bar colour follows the theme");
+  // Clicking a heading sorts the table (best first, again to reverse); missing figures stay at the bottom; Device stays pinned.
+  check(await page.evaluate(() => { document.querySelector("button[data-tab=results]").click(); const dev = n => ({ name: n, os: "b", browser: "c" });
+    setResults([{ type: "benchmark", date: "2026-03-01T00:00:00.000Z", device: dev("A"), single: { score: 900 }, ram: { read: 20, latency: 120 } },
+                { type: "benchmark", date: "2026-03-02T00:00:00.000Z", device: dev("B"), single: { score: 1200 }, ram: { read: 30, latency: 90 } },
+                { type: "benchmark", date: "2026-03-03T00:00:00.000Z", device: dev("C"), gpu: { gflops: 500, gbps: 20 } }]);
+    resSort = { bench: { key: "date", dir: -1 }, stress: { key: "date", dir: -1 } }; renderResults();
+    const names = () => [...document.querySelectorAll("#resTable tbody tr")].map(tr => tr.cells[0].querySelector("b").textContent).join("");
+    const click = k => document.querySelector(`[data-sort="bench:${k}"]`).click();
+    const byDate = names(); click("single"); const best = names(); click("single"); const rev = names(); click("latency"); const lat = names();
+    const pinned = getComputedStyle(document.querySelector("#resTable tbody td")).position === "sticky";
+    const del = document.querySelector("#resTable tbody tr [data-del]"); del.click(); const afterDel = names();   // deletes the row shown first (B), not position 0
+    resSort = { bench: { key: "date", dir: -1 }, stress: { key: "date", dir: -1 } }; store.set("resSort", resSort);
+    return byDate === "CBA" && best === "BAC" && rev === "ABC" && lat === "BAC" && pinned && afterDel === "AC"; }),
+    "Results headings sort (missing figures last), Device column is pinned, and Delete removes the right row after sorting");
   check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
   check(requests.length === 0, "no network requests" + (requests.length ? ": " + requests.join(", ") : ""));
 

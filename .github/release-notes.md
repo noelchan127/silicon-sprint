@@ -40,4 +40,6 @@ CPU and GPU scores are measured exactly as before, so results from 1.0.0 still c
 - Fixed: running just the GPU or RAM test on a device that can't run it said "Done." instead of "Skipped".
 - Small fixes: the stress graph's time label no longer clips on long runs; iPads are recognised as iPadOS; the phone/app title bar matches the light theme; Copy as text includes stress start speeds and the hidden-tab flag.
 - Online version: the offline copy finishes saving reliably.
+- Results tab: click any column heading to sort by it (best first), and click again to reverse. Results missing that figure stay at the bottom, and your choice is remembered.
+- Results tab: the Device column now comes first and stays in view when you scroll the tables sideways on a phone.
 - Stress test: "(space heater mode)" added to the title, and a light-hearted note, with a clear warning not to actually use it to heat a room.
