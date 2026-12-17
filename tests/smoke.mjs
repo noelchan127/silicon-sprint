@@ -130,6 +130,7 @@ try {
     return best.length === 3 && best.includes("1,200") && best.includes("30.0") && best.includes("90.0") && $("resStressWrap").style.display === "none"; }),
     "best figure in each column is highlighted (lowest for latency)");
   check((await page.innerText("#tab-stress")).includes("Space heater mode") && (await page.innerText("#tab-stress")).includes("please don't actually use it to heat a room"), "stress tab shows the space heater joke with its warning");
+  check((await page.innerText("#tab-stress h2")).includes("(space heater mode)"), "stress test title says (space heater mode)");
 
   // With browser storage blocked (private browsing), imports and deletes still work for the visit.
   const priv = await browser.newPage();
