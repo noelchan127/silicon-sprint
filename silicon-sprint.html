@@ -51,7 +51,7 @@ td.num{font-variant-numeric:tabular-nums}
 .res td.num,.res th.num{text-align:right}
 .res th.grp{text-align:center;border-bottom:1px solid var(--line)}
 .res .gs{border-left:1px solid var(--line)}
-.res td.best{color:var(--good);font-weight:700}.res td.best .small{font-weight:400}
+.res td.best{color:var(--good);font-weight:700}.res td.best .muted{font-weight:400}
 .res td.dev{white-space:normal;min-width:140px}
 .res th{vertical-align:bottom}
 .res .u{font-weight:400;text-transform:none;opacity:.8}
@@ -59,10 +59,11 @@ td.num{font-variant-numeric:tabular-nums}
 h3.resh{font-size:14px;margin:18px 0 6px}
 .res th.sort button{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit;text-align:inherit;cursor:pointer}
 .res th.sort button:hover,.res th.sort.on button{color:var(--accent)}
-.res th.sort .arr{display:inline-block;width:1em;font-size:10px;text-align:center}
+.res th.sort .arr{font-size:10px;margin-left:2px}
 .res .rel{font-weight:600}.res .rel.up{color:var(--good)}.res .rel.down{color:var(--bad)}.res .rel.same{color:var(--muted)}
 .res tr.base td{background:var(--panel2)}
-.res .basebtn{font:inherit;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);background:none;border:1px solid var(--line);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:1px;cursor:pointer;white-space:nowrap}
+.res .basebtn{font:inherit;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);background:none;border:1px solid var(--line);border-radius:4px;padding:1px 5px;cursor:pointer;white-space:nowrap}
+.res .devhead{display:inline-flex;flex-wrap:wrap;gap:3px 6px;align-items:baseline}
 .res .basebtn:hover{color:var(--accent);border-color:var(--accent)}
 .res .basebtn.on{color:#fff;background:var(--accent);border-color:var(--accent)}
 .res .stick{position:sticky;left:0;z-index:1;background:var(--panel);box-shadow:inset -1px 0 0 var(--line)}
@@ -70,6 +71,7 @@ h3.resh{font-size:14px;margin:18px 0 6px}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:8px}
 .legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--c);margin-right:6px}
 a{color:var(--accent)}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style>
 </head>
 <body>
@@ -942,7 +944,8 @@ function resultLine(r){
   if (r.type === "stress") { const t = r.stress;
     return `${({cpu:"CPU", gpu:"GPU", both:"CPU + GPU"})[t.what]} for ${fmtTime(t.secs)}`
       + (t.cpuStart != null ? ` · CPU started at ${f(t.cpuStart)} pts` : "") + (t.cpuEnd != null ? `, ended at ${t.cpuEnd}%` : "")
-      + (t.gpuStart != null ? ` · GPU started at ${f(t.gpuStart)} GFLOPS` : "") + (t.gpuStopped ? ", then stopped" : t.gpuEnd != null ? `, ended at ${t.gpuEnd}%` : ""); }
+      + (t.gpuStart != null ? ` · GPU started at ${f(t.gpuStart)} GFLOPS` + (t.gpuStopped ? ", then stopped" : t.gpuEnd != null ? `, ended at ${t.gpuEnd}%` : "")
+        : t.gpuStopped ? " · GPU stopped" : ""); }
   return "";
 }
 /* Results tables. Each heading sorts its table (click again to reverse); the choice is remembered.
@@ -950,6 +953,9 @@ function resultLine(r){
 const SORT_DEFAULT = { bench: { key: "date", dir: -1 }, stress: { key: "date", dir: -1 } };
 let resSort = (() => { const v = store.get("resSort", null), ok = x => x && typeof x.key === "string" && (x.dir === 1 || x.dir === -1);
   return v && ok(v.bench) && ok(v.stress) ? { bench: v.bench, stress: v.stress } : JSON.parse(JSON.stringify(SORT_DEFAULT)); })();
+// The baseline result (its date and device name). Kept in memory so it works even when the browser won't save.
+let baselineKey = String(store.get("baseline", "") || "");
+function setBaseline(k){ baselineKey = k; store.set("baseline", k); }
 const WHAT_NAME = { cpu: "CPU", gpu: "GPU", both: "CPU + GPU" };
 const BENCH_COLS = [   // value, decimals, first-click direction (-1 = high first), starts a column group, sub-line
   { key: "single", get: r => r.single && r.single.score, d: 0, first: -1, gs: true },
@@ -998,18 +1004,18 @@ function renderResults(){
   $("resBenchWrap").style.display = bench.length ? "" : "none";
   $("resStressWrap").style.display = str.length ? "" : "none";
   // A sortable heading: a button inside the cell, with an arrow on the column the table is sorted by.
-  const th = (table, key, label, cls = "", attrs = "") => { const st = resSort[table], on = st.key === key;
-    return `<th class="sort${on ? " on" : ""}${cls ? " " + cls : ""}"${attrs}${on ? ` aria-sort="${st.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${table}:${key}" title="Sort by this column">${label}<span class="arr">${on ? (st.dir < 0 ? "▼" : "▲") : ""}</span></button></th>`; };
+  const th = (table, key, label, cls = "", attrs = "") => { const st = resSort[table], on = st.key === key, [title, unit] = label.split("<br>");
+    return `<th class="sort${on ? " on" : ""}${cls ? " " + cls : ""}"${attrs}${on ? ` aria-sort="${st.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${table}:${key}" title="Sort by this column">${title}${on ? `<span class="arr">${st.dir < 0 ? "▼" : "▲"}</span>` : ""}${unit ? "<br>" + unit : ""}</button></th>`; };
   const dateCell = r => { const d = new Date(r.date); return `<td class="small">${esc(DATE_FMT.format(d))}<br><span class="muted">${esc(TIME_FMT.format(d))}</span>${r.hidden ? '<br><span style="color:var(--bad)">tab was hidden</span>' : ""}</td>`; };
-  const devCell = (r, isBase, baseBtn) => `<td class="small dev stick"><b>${esc(r.device.name || "(unnamed)")}</b>${baseBtn
-      ? `<button type="button" class="basebtn${isBase ? " on" : ""}" data-base="${esc(isBase ? "" : baseKey(r))}" aria-pressed="${isBase}" title="${isBase ? "Stop comparing" : "Compare every other result with this one"}">${isBase ? "Baseline" : "Set baseline"}</button>` : ""}<br><span class="muted">${esc([r.device.os, r.device.browser, r.device.threads ? r.device.threads + " thr" : ""].filter(Boolean).join(" · "))}${r.device.gpu ? "<br>" + esc(r.device.gpu) : ""}</span></td>`;
+  const devCell = (r, isBase, baseBtn) => `<td class="small dev stick"><span class="devhead"><b>${esc(r.device.name || "(unnamed)")}</b>${baseBtn
+      ? `<button type="button" class="basebtn${isBase ? " on" : ""}" data-base="${esc(isBase ? "" : baseKey(r))}" aria-pressed="${isBase}" title="${isBase ? "Stop comparing" : "Compare every other result with this one"}">${isBase ? "Baseline" : "Set baseline"}</button>` : ""}</span><br><span class="muted">${esc([r.device.os, r.device.browser, r.device.threads ? r.device.threads + " thr" : ""].filter(Boolean).join(" · "))}${r.device.gpu ? "<br>" + esc(r.device.gpu) : ""}</span></td>`;
   const delCell = i => `<td><button class="btn small" data-del="${i}" title="Delete this result" aria-label="Delete this result">✕</button></td>`;
   // Benchmarks: one column per figure, so devices line up row by row. Device comes first and stays in view when scrolling sideways.
   const cols = BENCH_COLS.map(c => Object.assign({}, c));
   // Baseline: one saved benchmark that every other row is compared with, picked by its date and device name.
   const baseKey = r => r.date + "|" + (r.device.name || "");
-  const baseWanted = String(store.get("baseline", "") || "");
-  const base = (bench.find(([r]) => baseKey(r) === baseWanted) || [null])[0];
+  const base = (bench.find(([r]) => baseKey(r) === baselineKey) || [null])[0];
+  if (!base && baselineKey) setBaseline("");   // its result was deleted: forget it, so a later import doesn't bring it back as baseline
   $("baseNote").textContent = base
     ? `Comparing with ${base.device.name || "(unnamed)"} (100%). Above 100% is better, including latency, where it means lower (quicker). Click Baseline again to stop comparing.`
     : "To compare every result with one device, click Set baseline next to it.";
@@ -1031,14 +1037,19 @@ function renderResults(){
   // Stress tests: start speed and how much of it was left at the end, for CPU and GPU separately.
   const endCell = (p, gs, secs) => { if (p == null) return `<td class="num${gs ? " gs" : ""} muted">–</td>`;
     if (secs < 45) return `<td class="num${gs ? " gs" : ""} muted" title="Too short to judge throttling">${esc(Math.round(p))}%</td>`;
-    const c = p >= 93 ? "ok" : p >= 85 ? "warn" : "bad"; return `<td class="num${gs ? " gs" : ""}"><span class="${c}">${esc(Math.round(p))}%</span></td>`; };
+    const pr = Math.round(p), c = pr >= 93 ? "ok" : pr >= 85 ? "warn" : "bad"; return `<td class="num${gs ? " gs" : ""}"><span class="${c}">${esc(Math.round(p))}%</span></td>`; };
   const startCell = (x, gs) => `<td class="num${gs ? " gs" : ""}${x == null ? " muted" : ""}">${x == null ? "–" : esc(NUM_FMT[0].format(x))}</td>`;
   $("resStress").innerHTML = `<thead><tr>${th("stress","device","Device","stick",' rowspan="2"')}${th("stress","date","Date","",' rowspan="2"')}${th("stress","load","Load","gs",' rowspan="2"')}${th("stress","secs","Duration","num",' rowspan="2"')}<th colspan="2" class="grp gs">CPU</th><th colspan="2" class="grp gs">GPU</th><th rowspan="2"></th></tr>
     <tr>${th("stress","cpuStart","Start"+u("points"),"num gs")}${th("stress","cpuEnd","End","num")}${th("stress","gpuStart","Start"+u("GFLOPS"),"num gs")}${th("stress","gpuEnd","End","num")}</tr></thead><tbody>`
     + str.map(([r,i]) => { const t = r.stress; return `<tr>${devCell(r)}${dateCell(r)}<td class="gs">${esc(WHAT_NAME[t.what])}</td><td class="num">${esc(fmtTime(t.secs))}</td>`
       + startCell(t.cpuStart, true) + endCell(t.cpuEnd, false, t.secs) + startCell(t.gpuStart, true) + (t.gpuStopped ? `<td class="num"><span class="bad">stopped</span></td>` : endCell(t.gpuEnd, false, t.secs)) + delCell(i) + `</tr>`; }).join("") + `</tbody>`;
-  $("tab-results").querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const a = allResults(); a.splice(+b.dataset.del, 1); setResults(a); renderResults(); });
-  $("tab-results").querySelectorAll("[data-base]").forEach(b => b.onclick = () => { const key = b.closest("tr").querySelector("[data-del]").dataset.del; store.set("baseline", b.dataset.base); renderResults();
+  $("tab-results").querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
+    const tbody = b.closest("tbody"), tableId = b.closest("table").id, pos = [...tbody.rows].indexOf(b.closest("tr"));
+    const a = allResults(); a.splice(+b.dataset.del, 1); setResults(a); renderResults();
+    // keep keyboard focus in the table: on the row that moved into this place, or the one above
+    const rows = $(tableId).tBodies[0] ? $(tableId).tBodies[0].rows : [], next = rows[Math.min(pos, rows.length - 1)];
+    const nb = next && next.querySelector("[data-del]"); if (nb) nb.focus(); });
+  $("tab-results").querySelectorAll("[data-base]").forEach(b => b.onclick = () => { const key = b.closest("tr").querySelector("[data-del]").dataset.del; setBaseline(b.dataset.base); renderResults();
     const row = $("tab-results").querySelector(`[data-del="${key}"]`); const nb = row && row.closest("tr").querySelector("[data-base]"); if (nb) nb.focus(); });
   $("tab-results").querySelectorAll("[data-sort]").forEach(b => b.onclick = () => { const [t, k] = b.dataset.sort.split(":"); setSort(t, k); });
 }

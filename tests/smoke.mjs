@@ -141,6 +141,8 @@ try {
   await priv.click("#tab-results [data-del]"); await priv.waitForTimeout(300);
   const rowsAfterDelete = await priv.locator("#tab-results [data-del]").count();
   check(rowsAfterImport === 1 && rowsAfterDelete === 0, "import and delete work when browser storage is blocked");
+  check(await priv.evaluate(() => { setResults([{ type: "benchmark", date: "2026-03-01T00:00:00.000Z", device: { name: "A" }, single: { score: 900 } }, { type: "benchmark", date: "2026-03-02T00:00:00.000Z", device: { name: "B" }, single: { score: 1200 } }]);
+    renderResults(); document.querySelector(".basebtn").click(); return !!document.querySelector("#resTable tr.base") && !!document.querySelector("#resTable .rel"); }), "Set baseline works when browser storage is blocked");
   await priv.close();
 
   // Browser storage full: new results are kept for the visit instead of disappearing.
@@ -219,7 +221,7 @@ try {
   check(await page.evaluate(() => { document.querySelector("button[data-tab=results]").click(); const dev = n => ({ name: n, os: "b", browser: "c" });
     setResults([{ type: "benchmark", date: "2026-03-01T00:00:00.000Z", device: dev("A"), single: { score: 900 }, ram: { read: 20, latency: 120 } },
                 { type: "benchmark", date: "2026-03-02T00:00:00.000Z", device: dev("B"), single: { score: 1200 }, ram: { read: 30, latency: 90 } }]);
-    store.set("baseline", ""); renderResults();
+    setBaseline(""); renderResults();
     const rowOf = n => [...document.querySelectorAll("#resTable tbody tr")].find(tr => tr.cells[0].textContent.startsWith(n));
     rowOf("A").querySelector(".basebtn").click();
     const rowB = [...document.querySelectorAll("#resTable tbody tr")].find(tr => tr.cells[0].textContent.startsWith("B"));
@@ -227,15 +229,34 @@ try {
     const marked = !!document.querySelector("#resTable tr.base .basebtn.on") && $("baseNote").textContent.startsWith("Comparing with A");
     rowOf("A").querySelector(".basebtn").click(); const off = !document.querySelector("#resTable .rel") && !document.querySelector("#resTable tr.base");
     rowOf("A").querySelector(".basebtn").click(); setResults([]); setResults([{ type: "benchmark", date: "2026-03-02T00:00:00.000Z", device: dev("B"), single: { score: 1200 } }]); renderResults();
-    const cleared = !document.querySelector("#resTable tr.base") && $("baseNote").textContent.startsWith("To compare"); store.set("baseline", "");
+    const cleared = !document.querySelector("#resTable tr.base") && $("baseNote").textContent.startsWith("To compare"); setBaseline("");
     return rels === "133%,150%,133%" && marked && off && cleared; }), "Set baseline button shows each figure as a % of that result, clicking again stops, and deleting it resets");
   // Sorting or setting a baseline keeps keyboard focus on the button that was pressed.
   check(await page.evaluate(() => { const dev = n => ({ name: n, os: "b", browser: "c" });
     setResults([{ type: "benchmark", date: "2026-03-01T00:00:00.000Z", device: dev("A"), single: { score: 900 } }, { type: "benchmark", date: "2026-03-02T00:00:00.000Z", device: dev("B"), single: { score: 1200 } }]);
     renderResults(); document.querySelector('[data-sort="bench:single"]').click(); const f1 = document.activeElement.dataset.sort === "bench:single";
     document.querySelector(".basebtn").click(); const f2 = document.activeElement.classList.contains("basebtn") && document.activeElement.classList.contains("on");
-    store.set("baseline", ""); resSort = { bench: { key: "date", dir: -1 }, stress: { key: "date", dir: -1 } }; store.set("resSort", resSort); setResults([]); renderResults();
+    setBaseline(""); resSort = { bench: { key: "date", dir: -1 }, stress: { key: "date", dir: -1 } }; store.set("resSort", resSort); setResults([]); renderResults();
     return f1 && f2; }), "keyboard focus stays on the sort or baseline button after the table redraws");
+  // Round-2 review: copied text, winning-cell weight, heading layout, stale baseline, rounding, focus after delete.
+  check(await page.evaluate(() => resultLine({ type: "stress", stress: { what: "both", secs: 60, cpuStart: 9500, cpuEnd: 96, gpuStart: null, gpuEnd: null, gpuStopped: true } }) === "CPU + GPU for 1:00 · CPU started at 9,500 pts, ended at 96% · GPU stopped"),
+    "copied text says the GPU stopped when it failed before a start speed was measured");
+  check(await page.evaluate(() => { const dev = n => ({ name: n, os: "b", browser: "c" });
+    setResults([{ type: "benchmark", date: "2026-03-01T00:00:00.000Z", device: dev("A"), single: { score: 900 } }, { type: "benchmark", date: "2026-03-02T00:00:00.000Z", device: dev("B"), single: { score: 1200 } },
+                { type: "benchmark", date: "2026-03-03T00:00:00.000Z", device: dev("C"), single: { score: 1000 } }, { type: "stress", date: "2026-03-04T00:00:00.000Z", device: dev("S"), stress: { what: "cpu", secs: 300, cpuEnd: 92.6, cpuStart: 1000 } }]);
+    setBaseline("2026-03-01T00:00:00.000Z|A"); renderResults();
+    const win = document.querySelector("#resTable td.best .rel"), lose = [...document.querySelectorAll("#resTable .rel")].find(e => !e.closest(".best"));
+    const sameWeight = win && lose && getComputedStyle(win).fontWeight === getComputedStyle(lose).fontWeight;
+    document.querySelector('[data-sort="bench:single"]').click(); const btn = document.querySelector('[data-sort="bench:single"]');
+    const arrowByTitle = btn.innerHTML.indexOf("arr") >= 0 && !document.querySelector('[data-sort="bench:read"] .arr');
+    const lat = document.querySelector('[data-sort="bench:latency"]').innerHTML, unitFlush = lat.indexOf("<br>") < 0 || lat.indexOf("arr") < 0;
+    const rounded = !!document.querySelector("#resStress .ok") && document.querySelector("#resStress .ok").textContent === "93%";
+    const rowOf = n => [...document.querySelectorAll("#resTable tbody tr")].find(tr => tr.cells[0].textContent.startsWith(n));
+    rowOf("A").querySelector("[data-del]").click(); const stale = baselineKey === "" && store.get("baseline", "x") === "";
+    const focusKept = document.activeElement && document.activeElement.dataset.del != null;
+    setResults([]); renderResults(); resSort = { bench: { key: "date", dir: -1 }, stress: { key: "date", dir: -1 } }; store.set("resSort", resSort);
+    return sameWeight && arrowByTitle && unitFlush && rounded && stale && focusKept; }),
+    "winning-cell % isn't thinner, sort arrow sits by the title, fractional End is coloured as shown, deleting the baseline forgets it, focus stays after delete");
   check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
   check(requests.length === 0, "no network requests" + (requests.length ? ": " + requests.join(", ") : ""));
 
