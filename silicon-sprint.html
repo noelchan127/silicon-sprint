@@ -969,6 +969,10 @@ const SORT_KEYS = {
     cpuStart: { get: r => r.stress.cpuStart, first: -1 }, cpuEnd: { get: r => r.stress.cpuEnd, first: -1 },
     gpuStart: { get: r => r.stress.gpuStart, first: -1 }, gpuEnd: { get: r => r.stress.gpuStopped ? null : r.stress.gpuEnd, first: -1 } },
 };
+// Number and date formatters are built once: making a new one for every cell was most of the time taken to draw 300 results.
+const NUM_FMT = [0, 1].map(d => new Intl.NumberFormat(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }));
+const DATE_FMT = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "numeric", day: "numeric" });
+const TIME_FMT = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 function sortRows(rows, table){
   const st = resSort[table], k = SORT_KEYS[table][st.key] || SORT_KEYS[table].date, missing = v => v == null || v === "" || (typeof v === "number" && !isFinite(v));
   return rows.slice().sort(([a], [b]) => {
@@ -982,7 +986,10 @@ function setSort(table, key){
   const st = resSort[table];
   resSort[table] = st.key === key ? { key, dir: -st.dir } : { key, dir: SORT_KEYS[table][key].first };
   store.set("resSort", resSort); renderResults();
+  refocus(`[data-sort="${table}:${key}"]`);
 }
+/** Redrawing the table replaces its buttons; put keyboard focus back on the one that was pressed. */
+function refocus(sel){ const b = $("tab-results").querySelector(sel); if (b) b.focus(); }
 function renderResults(){
   const all = allResults();
   const idx = all.map((r,i) => [r,i]);   // i = position in the saved list, used by Delete, so it survives sorting
@@ -993,7 +1000,7 @@ function renderResults(){
   // A sortable heading: a button inside the cell, with an arrow on the column the table is sorted by.
   const th = (table, key, label, cls = "", attrs = "") => { const st = resSort[table], on = st.key === key;
     return `<th class="sort${on ? " on" : ""}${cls ? " " + cls : ""}"${attrs}${on ? ` aria-sort="${st.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${table}:${key}" title="Sort by this column">${label}<span class="arr">${on ? (st.dir < 0 ? "▼" : "▲") : ""}</span></button></th>`; };
-  const dateCell = r => { const d = new Date(r.date); return `<td class="small">${esc(d.toLocaleDateString())}<br><span class="muted">${esc(d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span>${r.hidden ? '<br><span style="color:var(--bad)">tab was hidden</span>' : ""}</td>`; };
+  const dateCell = r => { const d = new Date(r.date); return `<td class="small">${esc(DATE_FMT.format(d))}<br><span class="muted">${esc(TIME_FMT.format(d))}</span>${r.hidden ? '<br><span style="color:var(--bad)">tab was hidden</span>' : ""}</td>`; };
   const devCell = (r, isBase, baseBtn) => `<td class="small dev stick"><b>${esc(r.device.name || "(unnamed)")}</b>${baseBtn
       ? `<button type="button" class="basebtn${isBase ? " on" : ""}" data-base="${esc(isBase ? "" : baseKey(r))}" aria-pressed="${isBase}" title="${isBase ? "Stop comparing" : "Compare every other result with this one"}">${isBase ? "Baseline" : "Set baseline"}</button>` : ""}<br><span class="muted">${esc([r.device.os, r.device.browser, r.device.threads ? r.device.threads + " thr" : ""].filter(Boolean).join(" · "))}${r.device.gpu ? "<br>" + esc(r.device.gpu) : ""}</span></td>`;
   const delCell = i => `<td><button class="btn small" data-del="${i}" title="Delete this result" aria-label="Delete this result">✕</button></td>`;
@@ -1009,29 +1016,30 @@ function renderResults(){
   // Relative performance against the baseline: higher is better for every column (latency is inverted).
   const rel = (c, r, x) => { if (!base || r === base) return ""; const b = c.get(base); if (typeof b !== "number" || !(b > 0) || !(x > 0)) return "";
     const pct = Math.round((c.low ? b / x : x / b) * 100);
-    return `<br><span class="small rel ${pct >= 105 ? "up" : pct <= 95 ? "down" : "same"}">${esc(pct.toLocaleString())}%</span>`; };
-  const fmt = (x, d) => x.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+    return `<br><span class="small rel ${pct >= 105 ? "up" : pct <= 95 ? "down" : "same"}">${esc(NUM_FMT[0].format(pct))}%</span>`; };
+  const fmt = (x, d) => NUM_FMT[d].format(x);
   cols.forEach(c => { const v = bench.map(([r]) => c.get(r)).filter(x => typeof x === "number");
-    c.best = v.length >= 2 ? (c.low ? Math.min(...v) : Math.max(...v)) : null; });
+    c.best = v.length >= 2 ? fmt(c.low ? Math.min(...v) : Math.max(...v), c.d) : null; });   // compared as shown, so equal-looking figures both count
   const u = t => `<br><span class="u">${t}</span>`;
   $("resTable").innerHTML = `<thead><tr>${th("bench","device","Device","stick",' rowspan="2"')}${th("bench","date","Date","",' rowspan="2"')}<th colspan="2" class="grp gs">Processor <span class="u">(points)</span></th><th colspan="4" class="grp gs">Memory</th><th colspan="2" class="grp gs">Graphics</th><th rowspan="2"></th></tr>
     <tr>${th("bench","single","Single","num gs")}${th("bench","multi","Multi","num")}${th("bench","read","Read"+u("GB/s"),"num gs")}${th("bench","write","Write"+u("GB/s"),"num")}${th("bench","copy","Copy"+u("GB/s"),"num")}${th("bench","latency","Latency"+u("ns"),"num")}${th("bench","gflops","Compute"+u("GFLOPS"),"num gs")}${th("bench","gbps","Copy"+u("GB/s"),"num")}</tr></thead><tbody>`
     + bench.map(([r,i]) => `<tr${r === base ? ' class="base"' : ""}>${devCell(r, r === base, true)}${dateCell(r)}` + cols.map(c => { const x = c.get(r), cls = "num" + (c.gs ? " gs" : "");
         if (typeof x !== "number") return `<td class="${cls} muted">–</td>`;
         const sub = c.sub ? c.sub(r) : "";
-        return `<td class="${cls}${c.best != null && fmt(x, c.d) === fmt(c.best, c.d) ? " best" : ""}">${esc(fmt(x, c.d))}${sub ? `<br><span class="small muted">${esc(sub)}</span>` : ""}${rel(c, r, x)}</td>`; }).join("")
+        return `<td class="${cls}${c.best != null && fmt(x, c.d) === c.best ? " best" : ""}">${esc(fmt(x, c.d))}${sub ? `<br><span class="small muted">${esc(sub)}</span>` : ""}${rel(c, r, x)}</td>`; }).join("")
       + delCell(i) + `</tr>`).join("") + `</tbody>`;
   // Stress tests: start speed and how much of it was left at the end, for CPU and GPU separately.
   const endCell = (p, gs, secs) => { if (p == null) return `<td class="num${gs ? " gs" : ""} muted">–</td>`;
     if (secs < 45) return `<td class="num${gs ? " gs" : ""} muted" title="Too short to judge throttling">${esc(Math.round(p))}%</td>`;
     const c = p >= 93 ? "ok" : p >= 85 ? "warn" : "bad"; return `<td class="num${gs ? " gs" : ""}"><span class="${c}">${esc(Math.round(p))}%</span></td>`; };
-  const startCell = (x, gs) => `<td class="num${gs ? " gs" : ""}${x == null ? " muted" : ""}">${x == null ? "–" : esc(Math.round(x).toLocaleString())}</td>`;
+  const startCell = (x, gs) => `<td class="num${gs ? " gs" : ""}${x == null ? " muted" : ""}">${x == null ? "–" : esc(NUM_FMT[0].format(x))}</td>`;
   $("resStress").innerHTML = `<thead><tr>${th("stress","device","Device","stick",' rowspan="2"')}${th("stress","date","Date","",' rowspan="2"')}${th("stress","load","Load","gs",' rowspan="2"')}${th("stress","secs","Duration","num",' rowspan="2"')}<th colspan="2" class="grp gs">CPU</th><th colspan="2" class="grp gs">GPU</th><th rowspan="2"></th></tr>
     <tr>${th("stress","cpuStart","Start"+u("points"),"num gs")}${th("stress","cpuEnd","End","num")}${th("stress","gpuStart","Start"+u("GFLOPS"),"num gs")}${th("stress","gpuEnd","End","num")}</tr></thead><tbody>`
     + str.map(([r,i]) => { const t = r.stress; return `<tr>${devCell(r)}${dateCell(r)}<td class="gs">${esc(WHAT_NAME[t.what])}</td><td class="num">${esc(fmtTime(t.secs))}</td>`
       + startCell(t.cpuStart, true) + endCell(t.cpuEnd, false, t.secs) + startCell(t.gpuStart, true) + (t.gpuStopped ? `<td class="num"><span class="bad">stopped</span></td>` : endCell(t.gpuEnd, false, t.secs)) + delCell(i) + `</tr>`; }).join("") + `</tbody>`;
   $("tab-results").querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const a = allResults(); a.splice(+b.dataset.del, 1); setResults(a); renderResults(); });
-  $("tab-results").querySelectorAll("[data-base]").forEach(b => b.onclick = () => { store.set("baseline", b.dataset.base); renderResults(); });
+  $("tab-results").querySelectorAll("[data-base]").forEach(b => b.onclick = () => { const key = b.closest("tr").querySelector("[data-del]").dataset.del; store.set("baseline", b.dataset.base); renderResults();
+    const row = $("tab-results").querySelector(`[data-del="${key}"]`); const nb = row && row.closest("tr").querySelector("[data-base]"); if (nb) nb.focus(); });
   $("tab-results").querySelectorAll("[data-sort]").forEach(b => b.onclick = () => { const [t, k] = b.dataset.sort.split(":"); setSort(t, k); });
 }
 let flashTimer = 0;

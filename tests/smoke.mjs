@@ -229,6 +229,13 @@ try {
     rowOf("A").querySelector(".basebtn").click(); setResults([]); setResults([{ type: "benchmark", date: "2026-03-02T00:00:00.000Z", device: dev("B"), single: { score: 1200 } }]); renderResults();
     const cleared = !document.querySelector("#resTable tr.base") && $("baseNote").textContent.startsWith("To compare"); store.set("baseline", "");
     return rels === "133%,150%,133%" && marked && off && cleared; }), "Set baseline button shows each figure as a % of that result, clicking again stops, and deleting it resets");
+  // Sorting or setting a baseline keeps keyboard focus on the button that was pressed.
+  check(await page.evaluate(() => { const dev = n => ({ name: n, os: "b", browser: "c" });
+    setResults([{ type: "benchmark", date: "2026-03-01T00:00:00.000Z", device: dev("A"), single: { score: 900 } }, { type: "benchmark", date: "2026-03-02T00:00:00.000Z", device: dev("B"), single: { score: 1200 } }]);
+    renderResults(); document.querySelector('[data-sort="bench:single"]').click(); const f1 = document.activeElement.dataset.sort === "bench:single";
+    document.querySelector(".basebtn").click(); const f2 = document.activeElement.classList.contains("basebtn") && document.activeElement.classList.contains("on");
+    store.set("baseline", ""); resSort = { bench: { key: "date", dir: -1 }, stress: { key: "date", dir: -1 } }; store.set("resSort", resSort); setResults([]); renderResults();
+    return f1 && f2; }), "keyboard focus stays on the sort or baseline button after the table redraws");
   check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
   check(requests.length === 0, "no network requests" + (requests.length ? ": " + requests.join(", ") : ""));
 
