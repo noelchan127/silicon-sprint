@@ -51,7 +51,7 @@ td.num{font-variant-numeric:tabular-nums}
 .res td.num,.res th.num{text-align:right}
 .res th.grp{text-align:center;border-bottom:1px solid var(--line)}
 .res .gs{border-left:1px solid var(--line)}
-.res td.best{color:var(--good);font-weight:700}
+.res td.best{color:var(--good);font-weight:700}.res td.best .small{font-weight:400}
 .res td.dev{white-space:normal;min-width:140px}
 .res th{vertical-align:bottom}
 .res .u{font-weight:400;text-transform:none;opacity:.8}
@@ -176,7 +176,7 @@ a{color:var(--accent)}
     <h2 style="margin-top:18px">Limits of a web page</h2>
     <ul>
       <li>It can't choose which core runs a test, so it can't test performance, efficiency and low-power cores separately. The operating system decides where work runs.</li>
-      <li>It can't read temperatures, clock speeds or power use, or the RAM's speed, timings or size (browsers report memory size rounded down and capped at 8 GB).</li>
+      <li>It can't read temperatures, clock speeds or power use, or the RAM's speed, timings or size (browsers report memory size only roughly: rounded down, and often capped).</li>
       <li>Browser code runs slower than native programs, and results differ between browsers. Compare devices using the same browser.</li>
       <li>Some browsers report fewer threads than the device has (for privacy). You can set the thread count yourself.</li>
       <li>On laptops with two graphics chips, the browser may pick the built-in one. Check the GPU name on the Benchmark page; to force the powerful one on Windows, set your browser to "High performance" in Settings › System › Display › Graphics.</li>
@@ -204,8 +204,10 @@ function showStorageWarn(){ const el = document.getElementById("storageWarn"); i
 window.addEventListener("beforeunload", e => { if (busy) { e.preventDefault(); e.returnValue = ""; } });
 
 /* ---------- theme & tabs ---------- */
-document.documentElement.dataset.theme = store.get("theme", null) || ((window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark");
-$("themeBtn").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; store.set("theme", t); redrawAll(); };
+/** Apply a theme, and match the phone/app title bar colour to it. */
+function applyTheme(t){ document.documentElement.dataset.theme = t; const m = document.querySelector("meta[name=theme-color]"); if (m) m.content = t === "light" ? "#f4f5f7" : "#0f1115"; }
+applyTheme(store.get("theme", null) || ((window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark"));
+$("themeBtn").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; applyTheme(t); store.set("theme", t); redrawAll(); };
 document.querySelectorAll("#nav button[data-tab]").forEach(b => b.onclick = () => {
   document.querySelectorAll("#nav button[data-tab]").forEach(x => x.classList.toggle("active", x===b));
   document.querySelectorAll("section.tab").forEach(s => s.classList.toggle("active", s.id === "tab-"+b.dataset.tab));
@@ -226,7 +228,8 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 function setBusy(kind){
-  busy = kind; hiddenDuringRun = false; $("hiddenWarn").style.display = "none";
+  busy = kind;
+  if (kind) { hiddenDuringRun = false; $("hiddenWarn").style.display = "none"; }   // keep the warning visible after a run ends
   ["runAll","runSingle","runMulti","runRam","runGpu","runStress"].forEach(id => $(id).disabled = !!kind);
   $("stopBench").disabled = kind !== "bench"; $("stopStress").disabled = kind !== "stress";
   ["threads","benchLen","stressWhat","stressDur"].forEach(id => $(id).disabled = !!kind);
@@ -255,7 +258,7 @@ const threadCount = () => Math.min(256, Math.max(1, parseInt($("threads").value)
 
 function platformText(){
   const ua = navigator.userAgent;
-  let os = /Windows/.test(ua) ? "Windows" : /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS / iPadOS" : /Mac OS X/.test(ua) ? "macOS" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "Unknown";
+  let os = /Windows/.test(ua) ? "Windows" : /Android/.test(ua) ? "Android" : (/iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) ? "iOS / iPadOS" : /Mac OS X/.test(ua) ? "macOS" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "Unknown";
   // Check the most specific browsers first; Edge and Opera also include a "Chrome/" token.
   const browsers = [["Edge", /(?:Edg|EdgA|EdgiOS)\/(\d+)/], ["Opera", /(?:OPR|OPT)\/(\d+)/], ["Samsung Internet", /SamsungBrowser\/(\d+)/],
     ["Firefox", /FxiOS\/(\d+)/], ["Chrome", /CriOS\/(\d+)/], ["Firefox", /Firefox\/(\d+)/], ["Chrome", /Chrome\/(\d+)/], ["Safari", /Version\/(\d+).*Safari\//]];
@@ -498,7 +501,7 @@ async function initGpu(){
     const device = await adapter.requestDevice();
     const info = adapter.info || {};
     const mine = { adapter, device, info };
-    gpu = mine;
+    gpu = mine; gpuError = "";
     device.lost.then(i => { if (gpu === mine) gpu = null; gpuError = "The GPU was reset by the system" + (i && i.message ? " (" + i.message + ")" : "") + ". Run the test again to restart it."; });
     return gpu;
   } catch(e) { gpuError = "Could not start WebGPU: " + e.message; return null; }
@@ -583,7 +586,9 @@ async function makeFmaKernel(g){
 async function pump(submit, onDone, shouldStop){
   const q = [submit(), submit()];
   for (;;) {
-    const r = await q.shift(); onDone(r.flops, r.t);
+    let r;
+    try { r = await q.shift(); } catch(e) { q.forEach(p => p.catch(() => {})); throw e; }   // the other queued batch fails too; don't leave it unhandled
+    onDone(r.flops, r.t);
     if (shouldStop()) { await Promise.all(q); return; }
     q.push(submit());
   }
@@ -630,7 +635,7 @@ function renderScores(){
   h += group("Processor (CPU)");
   h += box("CPU single-core", f(s.single && s.single.score), s.single ? `Int ${f(s.single.int)} · Float ${f(s.single.float)} · Mem ${f(s.single.mem)}` : "not run");
   h += box("CPU multi-core", f(s.multi && s.multi.score), s.multi ? `Int ${f(s.multi.int)} · Float ${f(s.multi.float)} · Mem ${f(s.multi.mem)}` + (s.multi.threads ? ` · ${s.multi.threads} threads` : "") : "not run");
-  h += box("Multi ÷ single", s.single && s.multi ? (s.multi.score/s.single.score).toFixed(1)+"×" : "–", "how many single cores' worth");
+  h += box("Multi ÷ single", s.single && s.multi && s.single.score > 0 ? (s.multi.score/s.single.score).toFixed(1)+"×" : "–", "how many single cores' worth");
   h += group("Memory (RAM)");
   const d1 = x => typeof x === "number" ? x.toFixed(1) : "–";
   const ram = s.ram || null;
@@ -689,6 +694,7 @@ async function runBench(which){
   const span = 1/plan.length;
   const notes = [];
   const saved = { type:"benchmark" };
+  let skipped = 0;
   try {
     for (let i=0;i<plan.length;i++){
       const w = plan[i];
@@ -698,14 +704,16 @@ async function runBench(which){
         else { lastScores[w] = await benchCpu(w, i*span, span); saved[w] = lastScores[w]; }
       } catch(e) {
         if (e.message === "stopped") throw e;
+        skipped++;
         if (w === "gpu") { lastScores.gpu = null; notes.push(["bad", "GPU test skipped: " + e.message]); }
         else if (w === "ram") { killWorkers(); lastScores.ram = null; notes.push(["bad", "RAM test skipped: " + e.message.replace(/\.$/, "") + "."]); }
         else throw e;
       }
       renderScores();
     }
-    $("benchProg").style.width = "100%";
-    $("benchStatus").textContent = "Done." + (hiddenDuringRun ? " (Tab was hidden during the run, so results may be low.)" : "");
+    const allSkipped = skipped === plan.length;
+    $("benchProg").style.width = allSkipped ? "0" : "100%";
+    $("benchStatus").textContent = allSkipped ? "Skipped (see the note below)." : "Done." + (hiddenDuringRun ? " (Tab was hidden during the run, so results may be low.)" : "");
     if (hiddenDuringRun) saved.hidden = true;
     if (saved.single || saved.multi || saved.ram || saved.gpu) saveResult(saved);
     store.set("lastScores", lastScores);
@@ -750,9 +758,9 @@ function baseline(arr){ return avg(arr.slice(2, Math.min(17, Math.max(4, Math.fl
 function endPct(arr){ const b = baseline(arr); if (!b || arr.length < 10) return null; return avg(arr.slice(-Math.min(15, Math.max(3, Math.floor(arr.length/3))))) / b * 100; }
 function drawStress(){
   const c = $("stressChart"); if (!c.offsetWidth) return;
-  const ctx = setupCanvas(c); const W = c.offsetWidth, H = c.offsetHeight, padL = 68, padB = 24, padT = 10;
+  const ctx = setupCanvas(c); const W = c.clientWidth, H = c.clientHeight, padL = 76, padB = 24, padT = 10;
   const maxP = 1.2, minP = 0;
-  ctx.strokeStyle = css("--line"); ctx.fillStyle = css("--muted"); ctx.font = "11px system-ui";
+  ctx.strokeStyle = css("--line"); ctx.fillStyle = css("--muted"); ctx.font = "11px system-ui"; ctx.textAlign = "left";
   for (let i=0; i<=6; i++){
     const p = i*0.2, y = H-padB - (H-padB-padT)*(p-minP)/(maxP-minP), start = i === 5;   // 100% = starting speed
     ctx.save(); if (start) { ctx.strokeStyle = css("--muted"); ctx.lineWidth = 1.5; ctx.setLineDash([6,4]); }
@@ -764,7 +772,7 @@ function drawStress(){
   const x = i => padL + (W-padL-6) * i / Math.max(1, len-1);
   const plot = (arr, color) => { const b = baseline(arr); if (!b) return; ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath(); arr.forEach((v,i) => { const p = Math.min(maxP, v/b); const y = H-padB - (H-padB-padT)*p/maxP; i ? ctx.lineTo(x(i),y) : ctx.moveTo(x(i),y); }); ctx.stroke(); };
   plot(stress.cpu, css("--g1")); plot(stress.gpu, css("--g2"));
-  ctx.fillStyle = css("--muted"); ctx.fillText("0", padL, H-8); ctx.fillText(fmtTime(len), W-40, H-8);
+  ctx.fillStyle = css("--muted"); ctx.fillText("0", padL, H-8); ctx.textAlign = "right"; ctx.fillText(fmtTime(len), W-6, H-8); ctx.textAlign = "left";
 }
 function fmtTime(s){ s = Math.round(s); return Math.floor(s/60) + ":" + String(s%60).padStart(2,"0"); }
 function stressSummary(final){
@@ -772,20 +780,22 @@ function stressSummary(final){
   const box = (k, v, sub) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${sub||""}</div></div>`;
   let h = box("Elapsed", fmtTime(stress.elapsed || 0), stress.dur ? "of " + fmtTime(stress.dur) : "until stopped");
   const notes = [];
+  const longEnough = Math.round(stress.elapsed || 0) >= 45;   // same rule as the Results table (saved seconds)
   const evalArr = (arr, name) => {
     const b = baseline(arr), pct = endPct(arr); if (pct == null) return;
     if (name === "GPU" && stress.gpuErr) { h += box("GPU now", "–", "stopped (see below)"); return; }   // a crash, not throttling
     const minV = Math.min(...arr.slice(2)) / b * 100;
     h += box(name + " now", Math.round(pct) + "%", "lowest " + Math.round(minV) + "% of start");
-    if (final && arr.length >= 45) {
-      if (pct < 85) notes.push(["", `${name} speed dropped to ${Math.round(pct)}% of where it started. That is a clear sign of throttling (heat or power limits).`]);
-      else if (pct < 93) notes.push(["", `${name} speed dropped slightly, to ${Math.round(pct)}% of the start. Mild throttling, which is normal for thin laptops and phones.`]);
+    const pr = Math.round(pct);   // judge the rounded figure that is shown and saved
+    if (final && longEnough) {
+      if (pr < 85) notes.push(["", `${name} speed dropped to ${Math.round(pct)}% of where it started. That is a clear sign of throttling (heat or power limits).`]);
+      else if (pr < 93) notes.push(["", `${name} speed dropped slightly, to ${Math.round(pct)}% of the start. Mild throttling, which is normal for thin laptops and phones.`]);
       else notes.push(["good", `${name} held ${Math.round(pct)}% of its starting speed. No significant throttling.`]);
     }
   };
   evalArr(stress.cpu, "CPU"); evalArr(stress.gpu, "GPU");
   const ran = Math.max(stress.cpu.length, stress.gpu.length);
-  if (final && ran > 0 && ran < 45) notes.push(["info", "Run for at least a minute to judge throttling."]);
+  if (final && ran > 0 && !longEnough) notes.push(["info", "Run for at least a minute to judge throttling."]);
   if (stress.gpuErr) notes.push(["bad", stress.gpuErr]);
   if (stress.hidden) notes.push(["bad", "The tab was hidden during the test, so drops in the graph may be caused by the browser, not the device."]);
   $("stressGrid").innerHTML = h;
@@ -839,7 +849,7 @@ async function runStress(){
         // interval open, so the next reading averages over the whole time instead of dipping to
         // 0 and then spiking. A real stall of 5 s or more is shown as 0.
         const last = stress.gpu.length ? stress.gpu[stress.gpu.length-1] : 0;
-        if (stress.gpuErr) stress.gpu.push(0);
+        if (stress.gpuErr) { stress.gpuStopped = true; if (!meter) throw new Error(stress.gpuErr); }   // GPU only: nothing left to stress
         else if (gpuLastT > prevGpuT) { stress.gpu.push(gpuWork / ((gpuLastT - prevGpuT) / 1000) / 1e9); gpuWork = 0; prevGpuT = gpuLastT; }
         else stress.gpu.push(now - prevGpuT >= 5000 ? 0 : last);
       }
@@ -847,7 +857,7 @@ async function runStress(){
       const el = (now - start)/1000; stress.elapsed = el;
       $("stressStatus").textContent = `Running ${what === "both" ? "CPU + GPU" : what.toUpperCase()} load · ${fmtTime(el)}${dur ? " of " + fmtTime(dur) : ""}`
         + (meter ? ` · CPU ${Math.round(stress.cpu[stress.cpu.length-1]).toLocaleString()} pts` : "")
-        + (kernel && !stress.gpuErr ? ` · GPU ${Math.round(stress.gpu[stress.gpu.length-1]).toLocaleString()} GFLOPS` : "");
+        + (kernel ? (stress.gpuErr ? " · GPU stopped" : ` · GPU ${Math.round(stress.gpu[stress.gpu.length-1]).toLocaleString()} GFLOPS`) : "");
       drawStress(); stressSummary(false);
       if (dur && el >= dur) break;
     }
@@ -862,7 +872,7 @@ async function runStress(){
   const secs = Math.round(stress.elapsed || 0);
   if (secs >= 10) {
     const pct = a => { const p = endPct(a); return p == null ? null : Math.round(p); };
-    saveResult({ type:"stress", stress: { what, secs, cpuEnd: pct(stress.cpu), gpuEnd: stress.gpuErr ? null : pct(stress.gpu), cpuStart: Math.round(baseline(stress.cpu))||null, gpuStart: Math.round(baseline(stress.gpu))||null }, hidden: stress.hidden || undefined });
+    saveResult({ type:"stress", stress: { what, secs, cpuEnd: pct(stress.cpu), gpuEnd: stress.gpuErr ? null : pct(stress.gpu), cpuStart: Math.round(baseline(stress.cpu))||null, gpuStart: Math.round(baseline(stress.gpu))||null, gpuStopped: stress.gpuStopped || undefined }, hidden: stress.hidden || undefined });
   }
   setBusy(null);
 }
@@ -880,7 +890,11 @@ function saveResult(r){
 const memResults = [];
 let resultsInMemory = false;   // true once the browser refused to store results (private browsing, or storage full)
 /** Save the whole results list; if the browser won't store it, keep it in memory for this visit instead. */
-function setResults(a){ a = a.slice(); if (!store.set("results", a)) { resultsInMemory = true; memResults.length = 0; memResults.push(...a); } }   // copy first: `a` may be memResults itself
+function setResults(a){
+  a = a.slice();   // copy first: `a` may be memResults itself
+  if (store.set("results", a)) { resultsInMemory = false; memResults.length = 0; $("storageWarn").style.display = "none"; }   // saving works again
+  else { resultsInMemory = true; memResults.length = 0; memResults.push(...a); }
+}
 /* Saved and imported results are rebuilt field by field from known shapes, so a damaged or
    doctored file can't put unexpected text or code on the page or break the Results tab. */
 const num = (x, lo=0, hi=1e12) => (typeof x === "number" && isFinite(x) && x >= lo && x <= hi) ? x : null;
@@ -906,14 +920,18 @@ function cleanResult(r){
     const t = r.stress;
     if (!t || typeof t !== "object" || !["cpu","gpu","both"].includes(t.what) || num(t.secs, 0, 1e7) == null) return null;
     out.stress = { what: t.what, secs: t.secs, cpuEnd: num(t.cpuEnd, 0, 1e4), gpuEnd: num(t.gpuEnd, 0, 1e4), cpuStart: num(t.cpuStart), gpuStart: num(t.gpuStart) };
+    if (t.gpuStopped === true) out.stress.gpuStopped = true;
   } else return null;
   return out;
 }
-function allResults(){ if (resultsInMemory) return memResults; const s = store.get("results", null); return Array.isArray(s) ? s.map(cleanResult).filter(Boolean) : memResults; }
+function allResults(){ if (resultsInMemory) return memResults.slice(); const s = store.get("results", null); return Array.isArray(s) ? s.map(cleanResult).filter(Boolean) : memResults.slice(); }
 function resultLine(r){
   const f = x => x == null ? "–" : Math.round(x).toLocaleString();
   if (r.type === "benchmark") { const a = []; if (r.single) a.push("Single " + f(r.single.score)); if (r.multi) a.push(`Multi ${f(r.multi.score)}` + (r.multi.threads ? ` (${r.multi.threads} thr)` : "")); if (r.ram) a.push(`RAM read ${r.ram.read.toFixed(1)}` + (r.ram.write != null ? `, write ${r.ram.write.toFixed(1)}` : "") + (r.ram.copy != null ? `, copy ${r.ram.copy.toFixed(1)}` : "") + ` GB/s, ${r.ram.latency.toFixed(1)} ns`); if (r.gpu) a.push(`GPU ${f(r.gpu.gflops)} GFLOPS, ${r.gpu.gbps.toFixed(1)} GB/s`); return a.join(" · "); }
-  if (r.type === "stress") return `${({cpu:"CPU", gpu:"GPU", both:"CPU + GPU"})[r.stress.what]} for ${fmtTime(r.stress.secs)}` + (r.stress.cpuEnd != null ? ` · CPU ended at ${r.stress.cpuEnd}%` : "") + (r.stress.gpuEnd != null ? ` · GPU ended at ${r.stress.gpuEnd}%` : "");
+  if (r.type === "stress") { const t = r.stress;
+    return `${({cpu:"CPU", gpu:"GPU", both:"CPU + GPU"})[t.what]} for ${fmtTime(t.secs)}`
+      + (t.cpuStart != null ? ` · CPU started at ${f(t.cpuStart)} pts` : "") + (t.cpuEnd != null ? `, ended at ${t.cpuEnd}%` : "")
+      + (t.gpuStart != null ? ` · GPU started at ${f(t.gpuStart)} GFLOPS` : "") + (t.gpuStopped ? ", then stopped" : t.gpuEnd != null ? `, ended at ${t.gpuEnd}%` : ""); }
   return "";
 }
 function renderResults(){
@@ -924,8 +942,8 @@ function renderResults(){
   $("resBenchWrap").style.display = bench.length ? "" : "none";
   $("resStressWrap").style.display = str.length ? "" : "none";
   const dateCell = r => { const d = new Date(r.date); return `<td class="small">${esc(d.toLocaleDateString())}<br><span class="muted">${esc(d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span>${r.hidden ? '<br><span style="color:var(--bad)">tab was hidden</span>' : ""}</td>`; };
-  const devCell = r => `<td class="small dev"><b>${esc(r.device.name || "(unnamed)")}</b><br><span class="muted">${esc(r.device.os)} · ${esc(r.device.browser)}${r.device.threads ? " · " + esc(r.device.threads) + " thr" : ""}${r.device.gpu ? "<br>" + esc(r.device.gpu) : ""}</span></td>`;
-  const delCell = i => `<td><button class="btn small" data-del="${i}" title="Delete this result">✕</button></td>`;
+  const devCell = r => `<td class="small dev"><b>${esc(r.device.name || "(unnamed)")}</b><br><span class="muted">${esc([r.device.os, r.device.browser, r.device.threads ? r.device.threads + " thr" : ""].filter(Boolean).join(" · "))}${r.device.gpu ? "<br>" + esc(r.device.gpu) : ""}</span></td>`;
+  const delCell = i => `<td><button class="btn small" data-del="${i}" title="Delete this result" aria-label="Delete this result">✕</button></td>`;
   // Benchmarks: one column per figure, so devices line up row by row.
   const cols = [
     { get: r => r.single && r.single.score, d: 0, gs: true },
@@ -940,28 +958,28 @@ function renderResults(){
   const fmt = (x, d) => x.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
   cols.forEach(c => { const v = bench.map(([r]) => c.get(r)).filter(x => typeof x === "number");
     c.best = v.length >= 2 ? (c.low ? Math.min(...v) : Math.max(...v)) : null; });
-  $("resTable").innerHTML = `<tr><th rowspan="2">Date</th><th rowspan="2">Device</th><th colspan="2" class="grp gs">Processor <span class="u">(points)</span></th><th colspan="4" class="grp gs">Memory</th><th colspan="2" class="grp gs">Graphics</th><th rowspan="2"></th></tr>
-    <tr><th class="num gs">Single</th><th class="num">Multi</th><th class="num gs">Read<br><span class="u">GB/s</span></th><th class="num">Write<br><span class="u">GB/s</span></th><th class="num">Copy<br><span class="u">GB/s</span></th><th class="num">Latency<br><span class="u">ns</span></th><th class="num gs">Compute<br><span class="u">GFLOPS</span></th><th class="num">Copy<br><span class="u">GB/s</span></th></tr>`
+  $("resTable").innerHTML = `<thead><tr><th rowspan="2">Date</th><th rowspan="2">Device</th><th colspan="2" class="grp gs">Processor <span class="u">(points)</span></th><th colspan="4" class="grp gs">Memory</th><th colspan="2" class="grp gs">Graphics</th><th rowspan="2"></th></tr>
+    <tr><th class="num gs">Single</th><th class="num">Multi</th><th class="num gs">Read<br><span class="u">GB/s</span></th><th class="num">Write<br><span class="u">GB/s</span></th><th class="num">Copy<br><span class="u">GB/s</span></th><th class="num">Latency<br><span class="u">ns</span></th><th class="num gs">Compute<br><span class="u">GFLOPS</span></th><th class="num">Copy<br><span class="u">GB/s</span></th></tr></thead><tbody>`
     + bench.map(([r,i]) => `<tr>${dateCell(r)}${devCell(r)}` + cols.map(c => { const x = c.get(r), cls = "num" + (c.gs ? " gs" : "");
         if (typeof x !== "number") return `<td class="${cls} muted">–</td>`;
         const sub = c.sub ? c.sub(r) : "";
         return `<td class="${cls}${c.best != null && fmt(x, c.d) === fmt(c.best, c.d) ? " best" : ""}">${esc(fmt(x, c.d))}${sub ? `<br><span class="small muted">${esc(sub)}</span>` : ""}</td>`; }).join("")
-      + delCell(i) + `</tr>`).join("");
+      + delCell(i) + `</tr>`).join("") + `</tbody>`;
   // Stress tests: start speed and how much of it was left at the end, for CPU and GPU separately.
   const endCell = (p, gs, secs) => { if (p == null) return `<td class="num${gs ? " gs" : ""} muted">–</td>`;
     if (secs < 45) return `<td class="num${gs ? " gs" : ""} muted" title="Too short to judge throttling">${esc(Math.round(p))}%</td>`;
     const c = p >= 93 ? "ok" : p >= 85 ? "warn" : "bad"; return `<td class="num${gs ? " gs" : ""}"><span class="${c}">${esc(Math.round(p))}%</span></td>`; };
   const startCell = (x, gs) => `<td class="num${gs ? " gs" : ""}${x == null ? " muted" : ""}">${x == null ? "–" : esc(Math.round(x).toLocaleString())}</td>`;
-  $("resStress").innerHTML = `<tr><th rowspan="2">Date</th><th rowspan="2">Device</th><th rowspan="2" class="gs">Load</th><th rowspan="2" class="num">Duration</th><th colspan="2" class="grp gs">CPU</th><th colspan="2" class="grp gs">GPU</th><th rowspan="2"></th></tr>
-    <tr><th class="num gs">Start<br><span class="u">points</span></th><th class="num">End</th><th class="num gs">Start<br><span class="u">GFLOPS</span></th><th class="num">End</th></tr>`
+  $("resStress").innerHTML = `<thead><tr><th rowspan="2">Date</th><th rowspan="2">Device</th><th rowspan="2" class="gs">Load</th><th rowspan="2" class="num">Duration</th><th colspan="2" class="grp gs">CPU</th><th colspan="2" class="grp gs">GPU</th><th rowspan="2"></th></tr>
+    <tr><th class="num gs">Start<br><span class="u">points</span></th><th class="num">End</th><th class="num gs">Start<br><span class="u">GFLOPS</span></th><th class="num">End</th></tr></thead><tbody>`
     + str.map(([r,i]) => { const t = r.stress; return `<tr>${dateCell(r)}${devCell(r)}<td class="gs">${esc(({cpu:"CPU", gpu:"GPU", both:"CPU + GPU"})[t.what])}</td><td class="num">${esc(fmtTime(t.secs))}</td>`
-      + startCell(t.cpuStart, true) + endCell(t.cpuEnd, false, t.secs) + startCell(t.gpuStart, true) + endCell(t.gpuEnd, false, t.secs) + delCell(i) + `</tr>`; }).join("");
+      + startCell(t.cpuStart, true) + endCell(t.cpuEnd, false, t.secs) + startCell(t.gpuStart, true) + (t.gpuStopped ? `<td class="num"><span class="bad">stopped</span></td>` : endCell(t.gpuEnd, false, t.secs)) + delCell(i) + `</tr>`; }).join("") + `</tbody>`;
   $("tab-results").querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const a = allResults(); a.splice(+b.dataset.del, 1); setResults(a); renderResults(); });
 }
 let flashTimer = 0;
 function flash(t){ $("resMsg").textContent = t; clearTimeout(flashTimer); flashTimer = setTimeout(() => $("resMsg").textContent = "", 4000); }
 $("copyRes").onclick = async () => {
-  const txt = allResults().map(r => `${new Date(r.date).toLocaleString()} | ${r.device.name || "(unnamed)"} (${r.device.os}, ${r.device.browser}) | ${r.type} | ${resultLine(r)}`).join("\n");
+  const txt = allResults().map(r => `${new Date(r.date).toLocaleString()} | ${r.device.name || "(unnamed)"} (${r.device.os}, ${r.device.browser}) | ${r.type} | ${resultLine(r)}${r.hidden ? " | tab was hidden" : ""}`).join("\n");
   try { await navigator.clipboard.writeText(txt || "No results"); flash("Copied."); }
   catch(e) { const ta = document.createElement("textarea"); ta.value = txt || "No results"; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); flash("Copied."); } catch(_) { flash("Copy failed."); } ta.remove(); }
 };

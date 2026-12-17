@@ -22,7 +22,7 @@ self.addEventListener("fetch", e => {
   if (req.method !== "GET" || !req.url.startsWith(self.registration.scope)) return;
   e.respondWith(
     fetch(req).then(res => {
-      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
+      if (res.ok) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {})); }   // let the save finish
       return res;
     }).catch(() => caches.open(CACHE).then(c => c.match(req, { ignoreSearch: true })
       .then(hit => hit || (req.mode === "navigate" ? c.match("./index.html") : Response.error()))))

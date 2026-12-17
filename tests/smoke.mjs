@@ -145,10 +145,14 @@ try {
 
   // Browser storage full: new results are kept for the visit instead of disappearing.
   const full = await browser.newPage(); const fullErrors = []; full.on("pageerror", e => fullErrors.push(e.message));
-  await full.addInitScript(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function(k, v){ if (k === "ocgb_results") throw new DOMException("full", "QuotaExceededError"); return set.call(this, k, v); };
+  await full.addInitScript(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function(k, v){ if (k === "ocgb_results" && window.__full !== false) throw new DOMException("full", "QuotaExceededError"); return set.call(this, k, v); };
     set.call(localStorage, "ocgb_results", JSON.stringify([{ type: "benchmark", date: "2026-01-01T00:00:00.000Z", device: { name: "old" }, single: { score: 10 } }])); });
   await full.goto(page_url); await full.waitForTimeout(300);
   check(await full.evaluate(() => { saveResult({ type: "benchmark", single: { score: 1234 } }); const a = allResults(); return a.length === 2 && a[0].single.score === 1234; }), "new results aren't lost when browser storage is full");
+  check(await full.evaluate(() => { window.__full = false; setResults([]); const cleared = allResults().length === 0 && $("storageWarn").style.display === "none";
+    saveResult({ type: "benchmark", single: { score: 77 } }); const a = allResults(), stored = JSON.parse(localStorage.getItem("ocgb_results"));
+    return cleared && a.length === 1 && a[0].single.score === 77 && stored.length === 1; }), "after storage frees up, Delete all and new results work normally");
+  check(fullErrors.length === 0, "no page errors with storage full" + (fullErrors.length ? ": " + fullErrors.join(" | ") : ""));
   await full.close();
   // Damaged "last scores" in browser storage don't stop the page starting or inject markup.
   const bad = await browser.newPage(); const badErrors = []; bad.on("pageerror", e => badErrors.push(e.message));
@@ -171,6 +175,32 @@ try {
   check(await page.evaluate(async () => { const g = await initGpu(); if (!g) return true; const k = await makeFmaKernel(g);
     g.device.destroy(); const r = await Promise.race([k.dispatch().then(() => "done", () => "failed"), sleep(4000).then(() => "hung")]); return r !== "hung"; }),
     "a GPU reset can't leave a test waiting forever");
+  // GPU reset while batches are queued (pump) doesn't cause an unhandled error.
+  check(await page.evaluate(async () => { let unhandled = 0; const h = () => unhandled++; window.addEventListener("unhandledrejection", h);
+    try { const g = await initGpu(); if (!g) return true; const k = await makeFmaKernel(g);
+      const p = k.pump(() => {}, () => false).then(() => "done", () => "failed"); g.device.destroy();
+      const r = await Promise.race([p, sleep(4000).then(() => "hung")]); await sleep(500); return r !== "hung" && unhandled === 0; }
+    finally { window.removeEventListener("unhandledrejection", h); } }), "a GPU reset with batches queued causes no unhandled errors");
+  // A GPU-only stress test stops (rather than running on forever) when the GPU fails.
+  check(await page.evaluate(async () => { const mk = makeFmaKernel;
+    makeFmaKernel = async g => { const k = await mk(g); return Object.assign({}, k, { pump: () => sleep(2000).then(() => { throw new Error("test reset"); }) }); };
+    const guard = setTimeout(() => { stopFlag = true; }, 15000);
+    try { $("stressWhat").value = "gpu"; $("stressDur").value = "0"; await runStress();
+      return /^Error: GPU load stopped/.test($("stressStatus").textContent) && !stopFlag; }
+    finally { clearTimeout(guard); makeFmaKernel = mk; $("stressDur").value = "300"; } }), "a GPU-only stress test stops when the GPU fails");
+  // The hidden-tab warning stays visible after a run ends, and clears when the next one starts.
+  check(await page.evaluate(() => { $("hiddenWarn").style.display = "block"; setBusy(null); const kept = $("hiddenWarn").style.display === "block";
+    setBusy("bench"); const cleared = $("hiddenWarn").style.display === "none"; setBusy(null); return kept && cleared; }), "hidden-tab warning stays after the run and clears on the next");
+  // The throttling verdict uses the same rounded figure as the Results colours (92.6% shows as 93% = held up).
+  check(await page.evaluate(() => { stress = { cpu: Array(45).fill(100).concat(Array(15).fill(92.6)), gpu: [], elapsed: 60, dur: 0 };
+    return stressSummary(true).some(([c, t]) => c === "good" && t.includes("93%")); }), "throttling verdict matches the rounded figure");
+  // A single test that's skipped says so instead of "Done.".
+  check(await page.evaluate(async () => { const ig = initGpu; initGpu = async () => { gpuError = "test: no GPU"; return null; };
+    try { await runBench("gpu"); return $("benchStatus").textContent.startsWith("Skipped"); } finally { initGpu = ig; } }), "a skipped single test doesn't say Done");
+  // Copy as text includes stress start speeds; the title bar colour follows the theme.
+  check(await page.evaluate(() => resultLine({ type: "stress", stress: { what: "both", secs: 300, cpuStart: 8800, cpuEnd: 81, gpuStart: 1600, gpuEnd: null, gpuStopped: true } }).includes("CPU started at 8,800 pts, ended at 81% · GPU started at 1,600 GFLOPS, then stopped")),
+    "copied stress results include start speeds and a stopped GPU");
+  check(await page.evaluate(() => { const m = () => document.querySelector("meta[name=theme-color]").content, a = m(); $("themeBtn").click(); const b = m(); $("themeBtn").click(); return a !== b && m() === a; }), "title bar colour follows the theme");
   check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
   check(requests.length === 0, "no network requests" + (requests.length ? ": " + requests.join(", ") : ""));
 

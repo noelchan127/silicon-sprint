@@ -33,4 +33,11 @@ CPU and GPU scores are measured exactly as before, so results from 1.0.0 still c
 - Fixed: damaged saved scores in the browser could stop the page from starting properly.
 - Stress results under 45 seconds are no longer colour-coded, since they're too short to judge throttling.
 - A GPU reset by the system can no longer leave a test stuck waiting.
+- Fixed: after browser storage filled up and then freed, Delete all didn't seem to work and could bring deleted results back.
+- Fixed: a GPU-only stress test kept running (forever, in "Until I stop it" mode) after the GPU stopped. It now ends with an error; in CPU + GPU mode the status says "GPU stopped" and the Results table shows "stopped".
+- Fixed: the "tab was hidden" warning disappeared as soon as a test finished.
+- Fixed: the throttling verdict and the Results colours could disagree at the boundaries (e.g. 92.6% shown as 93%).
+- Fixed: running just the GPU or RAM test on a device that can't run it said "Done." instead of "Skipped".
+- Small fixes: the stress graph's time label no longer clips on long runs; iPads are recognised as iPadOS; the phone/app title bar matches the light theme; Copy as text includes stress start speeds and the hidden-tab flag.
+- Online version: the offline copy finishes saving reliably.
 - Stress test: "(space heater mode)" added to the title, and a light-hearted note, with a clear warning not to actually use it to heat a room.
