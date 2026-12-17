@@ -41,6 +41,6 @@ CPU and GPU scores are measured exactly as before, so results from 1.0.0 still c
 - Small fixes: the stress graph's time label no longer clips on long runs; iPads are recognised as iPadOS; the phone/app title bar matches the light theme; Copy as text includes stress start speeds and the hidden-tab flag.
 - Online version: the offline copy finishes saving reliably.
 - Results tab: click any column heading to sort by it (best first), and click again to reverse. Results missing that figure stay at the bottom, and your choice is remembered.
-- Results tab: **Compare against** lets you pick one saved benchmark as the baseline. Every other result then also shows each figure as a percentage of it (above 100% is better, including latency), coloured green or red when it differs by more than 5%.
+- Results tab: click **Set baseline** next to any device in the Benchmarks table to compare against it (click it again to stop). Every other result then also shows each figure as a percentage of it (above 100% is better, including latency), coloured green or red when it differs by more than 5%.
 - Results tab: the Device column now comes first and stays in view when you scroll the tables sideways on a phone.
 - Stress test: "(space heater mode)" added to the title, and a light-hearted note, with a clear warning not to actually use it to heat a room.

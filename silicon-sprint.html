@@ -62,7 +62,9 @@ h3.resh{font-size:14px;margin:18px 0 6px}
 .res th.sort .arr{display:inline-block;width:1em;font-size:10px;text-align:center}
 .res .rel{font-weight:600}.res .rel.up{color:var(--good)}.res .rel.down{color:var(--bad)}.res .rel.same{color:var(--muted)}
 .res tr.base td{background:var(--panel2)}
-.res .tag{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--accent);border:1px solid var(--accent);border-radius:4px;padding:0 4px;margin-left:6px;vertical-align:1px}
+.res .basebtn{font:inherit;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);background:none;border:1px solid var(--line);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:1px;cursor:pointer;white-space:nowrap}
+.res .basebtn:hover{color:var(--accent);border-color:var(--accent)}
+.res .basebtn.on{color:#fff;background:var(--accent);border-color:var(--accent)}
 .res .stick{position:sticky;left:0;z-index:1;background:var(--panel);box-shadow:inset -1px 0 0 var(--line)}
 @media (max-width:600px){.res td.dev{min-width:118px}.res th,.res td{padding:6px 6px}}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:8px}
@@ -158,8 +160,7 @@ a{color:var(--accent)}
     <p class="muted" id="resEmpty" style="margin-top:12px">No saved results yet.</p>
     <div id="resBenchWrap"><h3 class="resh">Benchmarks</h3>
       <p class="small muted" style="margin:0 0 6px">The best figure in each column is shown in green. Higher is better, except latency, where lower is better. Click a column heading to sort by it, and again to reverse.</p>
-      <div class="row" style="margin:0 0 6px"><label class="small">Compare against <select id="baseSel"></select></label></div>
-      <p class="small muted" id="baseNote" style="margin:0 0 6px;display:none">Each figure also shows how it compares with the baseline (100%). Above 100% is better, including latency, where it means lower (quicker).</p>
+      <p class="small muted" id="baseNote" style="margin:0 0 6px"></p>
       <div style="overflow-x:auto"><table class="res" id="resTable"></table></div></div>
     <div id="resStressWrap"><h3 class="resh">Stress tests</h3>
       <p class="small muted" style="margin:0 0 6px">"End" is the speed at the end of the test as a share of the starting speed: green held up (93% or more), amber is mild throttling, red is clear throttling (below 85%). Runs under 45 seconds are too short to judge, so they stay grey.</p>
@@ -993,7 +994,8 @@ function renderResults(){
   const th = (table, key, label, cls = "", attrs = "") => { const st = resSort[table], on = st.key === key;
     return `<th class="sort${on ? " on" : ""}${cls ? " " + cls : ""}"${attrs}${on ? ` aria-sort="${st.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${table}:${key}" title="Sort by this column">${label}<span class="arr">${on ? (st.dir < 0 ? "▼" : "▲") : ""}</span></button></th>`; };
   const dateCell = r => { const d = new Date(r.date); return `<td class="small">${esc(d.toLocaleDateString())}<br><span class="muted">${esc(d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span>${r.hidden ? '<br><span style="color:var(--bad)">tab was hidden</span>' : ""}</td>`; };
-  const devCell = (r, isBase) => `<td class="small dev stick"><b>${esc(r.device.name || "(unnamed)")}</b>${isBase ? '<span class="tag">Baseline</span>' : ""}<br><span class="muted">${esc([r.device.os, r.device.browser, r.device.threads ? r.device.threads + " thr" : ""].filter(Boolean).join(" · "))}${r.device.gpu ? "<br>" + esc(r.device.gpu) : ""}</span></td>`;
+  const devCell = (r, isBase, baseBtn) => `<td class="small dev stick"><b>${esc(r.device.name || "(unnamed)")}</b>${baseBtn
+      ? `<button type="button" class="basebtn${isBase ? " on" : ""}" data-base="${esc(isBase ? "" : baseKey(r))}" aria-pressed="${isBase}" title="${isBase ? "Stop comparing" : "Compare every other result with this one"}">${isBase ? "Baseline" : "Set baseline"}</button>` : ""}<br><span class="muted">${esc([r.device.os, r.device.browser, r.device.threads ? r.device.threads + " thr" : ""].filter(Boolean).join(" · "))}${r.device.gpu ? "<br>" + esc(r.device.gpu) : ""}</span></td>`;
   const delCell = i => `<td><button class="btn small" data-del="${i}" title="Delete this result" aria-label="Delete this result">✕</button></td>`;
   // Benchmarks: one column per figure, so devices line up row by row. Device comes first and stays in view when scrolling sideways.
   const cols = BENCH_COLS.map(c => Object.assign({}, c));
@@ -1001,11 +1003,9 @@ function renderResults(){
   const baseKey = r => r.date + "|" + (r.device.name || "");
   const baseWanted = String(store.get("baseline", "") || "");
   const base = (bench.find(([r]) => baseKey(r) === baseWanted) || [null])[0];
-  const byDate = bench.slice().sort(([a], [b]) => b.date.localeCompare(a.date));
-  $("baseSel").innerHTML = `<option value="">Nothing (figures only)</option>` + byDate.map(([r]) =>
-    `<option value="${esc(baseKey(r))}"${base === r ? " selected" : ""}>${esc((r.device.name || "(unnamed)") + " · " + new Date(r.date).toLocaleString([], { dateStyle: "short", timeStyle: "short" }))}</option>`).join("");
-  $("baseSel").onchange = () => { store.set("baseline", $("baseSel").value); renderResults(); };
-  $("baseNote").style.display = base ? "" : "none";
+  $("baseNote").textContent = base
+    ? `Comparing with ${base.device.name || "(unnamed)"} (100%). Above 100% is better, including latency, where it means lower (quicker). Click Baseline again to stop comparing.`
+    : "To compare every result with one device, click Set baseline next to it.";
   // Relative performance against the baseline: higher is better for every column (latency is inverted).
   const rel = (c, r, x) => { if (!base || r === base) return ""; const b = c.get(base); if (typeof b !== "number" || !(b > 0) || !(x > 0)) return "";
     const pct = Math.round((c.low ? b / x : x / b) * 100);
@@ -1016,7 +1016,7 @@ function renderResults(){
   const u = t => `<br><span class="u">${t}</span>`;
   $("resTable").innerHTML = `<thead><tr>${th("bench","device","Device","stick",' rowspan="2"')}${th("bench","date","Date","",' rowspan="2"')}<th colspan="2" class="grp gs">Processor <span class="u">(points)</span></th><th colspan="4" class="grp gs">Memory</th><th colspan="2" class="grp gs">Graphics</th><th rowspan="2"></th></tr>
     <tr>${th("bench","single","Single","num gs")}${th("bench","multi","Multi","num")}${th("bench","read","Read"+u("GB/s"),"num gs")}${th("bench","write","Write"+u("GB/s"),"num")}${th("bench","copy","Copy"+u("GB/s"),"num")}${th("bench","latency","Latency"+u("ns"),"num")}${th("bench","gflops","Compute"+u("GFLOPS"),"num gs")}${th("bench","gbps","Copy"+u("GB/s"),"num")}</tr></thead><tbody>`
-    + bench.map(([r,i]) => `<tr${r === base ? ' class="base"' : ""}>${devCell(r, r === base)}${dateCell(r)}` + cols.map(c => { const x = c.get(r), cls = "num" + (c.gs ? " gs" : "");
+    + bench.map(([r,i]) => `<tr${r === base ? ' class="base"' : ""}>${devCell(r, r === base, true)}${dateCell(r)}` + cols.map(c => { const x = c.get(r), cls = "num" + (c.gs ? " gs" : "");
         if (typeof x !== "number") return `<td class="${cls} muted">–</td>`;
         const sub = c.sub ? c.sub(r) : "";
         return `<td class="${cls}${c.best != null && fmt(x, c.d) === fmt(c.best, c.d) ? " best" : ""}">${esc(fmt(x, c.d))}${sub ? `<br><span class="small muted">${esc(sub)}</span>` : ""}${rel(c, r, x)}</td>`; }).join("")
@@ -1031,6 +1031,7 @@ function renderResults(){
     + str.map(([r,i]) => { const t = r.stress; return `<tr>${devCell(r)}${dateCell(r)}<td class="gs">${esc(WHAT_NAME[t.what])}</td><td class="num">${esc(fmtTime(t.secs))}</td>`
       + startCell(t.cpuStart, true) + endCell(t.cpuEnd, false, t.secs) + startCell(t.gpuStart, true) + (t.gpuStopped ? `<td class="num"><span class="bad">stopped</span></td>` : endCell(t.gpuEnd, false, t.secs)) + delCell(i) + `</tr>`; }).join("") + `</tbody>`;
   $("tab-results").querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const a = allResults(); a.splice(+b.dataset.del, 1); setResults(a); renderResults(); });
+  $("tab-results").querySelectorAll("[data-base]").forEach(b => b.onclick = () => { store.set("baseline", b.dataset.base); renderResults(); });
   $("tab-results").querySelectorAll("[data-sort]").forEach(b => b.onclick = () => { const [t, k] = b.dataset.sort.split(":"); setSort(t, k); });
 }
 let flashTimer = 0;
