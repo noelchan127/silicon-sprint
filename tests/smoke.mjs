@@ -88,7 +88,8 @@ try {
   check(!(await page.evaluate(() => window.PWNED)), "imported file can't run code");
   check((await page.innerText("#resMsg")).includes("Skipped 4"), "invalid imported entries are skipped");
   await page.reload(); await page.waitForTimeout(800); await page.click("button[data-tab=results]");
-  check((await page.locator("#resTable tr").count()) >= 3, "Results tab still works after import and reload");
+  check((await page.locator("#tab-results [data-del]").count()) >= 2, "Results tab still works after import and reload");
+  check((await page.locator("#resStress [data-del]").count()) >= 1 && (await page.locator("#resTable [data-del]").count()) >= 1, "benchmark and stress results are shown in separate tables");
 
   // RAM edge cases, run directly with short timings.
   const ramCase = (fn, arg) => page.evaluate(fn, arg);
@@ -121,16 +122,23 @@ try {
   const good = resolve(dir, "good.json");
   writeFileSync(good, JSON.stringify({ results: [{ date: "2026-02-01T00:00:00Z", type: "benchmark", device: { name: "RAM box", os: "b", browser: "c" }, ram: { read: 30.5, write: 11.2, copy: 32.1, latency: 98.7, threads: 8, mb: 512, latMB: 256 } }] }));
   await page.setInputFiles("#importRes", good); await page.waitForTimeout(800);
-  check((await page.innerText("#resTable")).includes("RAM read 30.5, write 11.2, copy 32.1 GB/s, 98.7 ns"), "a valid imported RAM result is shown");
+  check(await page.evaluate(() => { const row = [...document.querySelectorAll("#resTable tr")].find(tr => tr.textContent.includes("RAM box")); return !!row && ["30.5","11.2","32.1","98.7"].every(v => [...row.cells].some(td => td.textContent.trim() === v)); }), "a valid imported RAM result is shown with each figure in its own column");
+  check(await page.evaluate(() => { const dev = n => ({ name: n, os: "b", browser: "c" });
+    setResults([{ type: "benchmark", date: "2026-03-01T00:00:00.000Z", device: dev("A"), single: { score: 900 }, ram: { read: 20, latency: 120 } },
+                 { type: "benchmark", date: "2026-03-02T00:00:00.000Z", device: dev("B"), single: { score: 1200 }, ram: { read: 30, latency: 90 } }]);
+    renderResults(); const best = [...document.querySelectorAll("#resTable td.best")].map(td => td.textContent.trim());
+    return best.length === 3 && best.includes("1,200") && best.includes("30.0") && best.includes("90.0") && $("resStressWrap").style.display === "none"; }),
+    "best figure in each column is highlighted (lowest for latency)");
+  check((await page.innerText("#tab-stress")).includes("Space heater mode") && (await page.innerText("#tab-stress")).includes("please don't actually use it to heat a room"), "stress tab shows the space heater joke with its warning");
 
   // With browser storage blocked (private browsing), imports and deletes still work for the visit.
   const priv = await browser.newPage();
   await priv.addInitScript(() => { const no = () => { throw new Error("blocked"); }; Storage.prototype.getItem = no; Storage.prototype.setItem = no; Storage.prototype.removeItem = no; });
   await priv.goto(page_url); await priv.waitForTimeout(500); await priv.click("button[data-tab=results]");
   await priv.setInputFiles("#importRes", good); await priv.waitForTimeout(500);
-  const rowsAfterImport = await priv.locator("#resTable [data-del]").count();
-  await priv.click("#resTable [data-del]"); await priv.waitForTimeout(300);
-  const rowsAfterDelete = await priv.locator("#resTable [data-del]").count();
+  const rowsAfterImport = await priv.locator("#tab-results [data-del]").count();
+  await priv.click("#tab-results [data-del]"); await priv.waitForTimeout(300);
+  const rowsAfterDelete = await priv.locator("#tab-results [data-del]").count();
   check(rowsAfterImport === 1 && rowsAfterDelete === 0, "import and delete work when browser storage is blocked");
   await priv.close();
 

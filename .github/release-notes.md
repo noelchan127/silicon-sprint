@@ -26,3 +26,5 @@ CPU and GPU scores are measured exactly as before, so results from 1.0.0 still c
 
 ### For the next release
 - About section: new link to all my apps at [noelchan127.github.io](https://noelchan127.github.io/)
+- Results tab: benchmarks and stress tests are now in separate tables, with every figure in its own column (grouped into Processor, Memory and Graphics) so devices are easy to compare row by row. The best figure in each column is shown in green, and stress-test end speeds are coloured green, amber or red by how much the device throttled.
+- Stress test: a light-hearted "space heater mode" note, with a clear warning not to actually use it to heat a room.

@@ -47,6 +47,16 @@ table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase}
 td.num{font-variant-numeric:tabular-nums}
+.res th,.res td{white-space:nowrap}
+.res td.num,.res th.num{text-align:right}
+.res th.grp{text-align:center;border-bottom:1px solid var(--line)}
+.res .gs{border-left:1px solid var(--line)}
+.res td.best{color:var(--good);font-weight:700}
+.res td.dev{white-space:normal;min-width:140px}
+.res th{vertical-align:bottom}
+.res .u{font-weight:400;text-transform:none;opacity:.8}
+.res td .ok{color:var(--good)}.res td .warn{color:var(--warn)}.res td .bad{color:var(--bad)}
+h3.resh{font-size:14px;margin:18px 0 6px}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:8px}
 .legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--c);margin-right:6px}
 a{color:var(--accent)}
@@ -105,6 +115,7 @@ a{color:var(--accent)}
     <h2>Stress test</h2>
     <p class="small" style="margin-top:0">Runs the CPU and/or GPU flat out and graphs the speed every second. A browser can't read temperatures, clock speeds or power, so instead watch the graph: if speed falls well below where it started, the device is <b>throttling</b> (slowing itself down because of heat or power limits).</p>
     <div class="note">This makes the device hot and drains the battery fast. Plug in laptops and phones, don't run it on a soft surface, and stop it if anything seems wrong.</div>
+    <div class="note info">🔥 <b>Space heater mode.</b> Cold evening? Run CPU + GPU for a while and your device becomes a small, very expensive fan heater. Just a joke, though: please don't actually use it to heat a room. Hours of full load wear out the device and its battery, waste power, and a hot device left running unattended (especially on a bed or couch) is a fire risk. A real heater is safer and cheaper.</div>
     <div class="row">
       <label>Load <select id="stressWhat"><option value="cpu">CPU only</option><option value="gpu">GPU only</option><option value="both" selected>CPU + GPU</option></select></label>
       <label>Duration <select id="stressDur"><option value="60">1 minute</option><option value="300" selected>5 minutes</option><option value="600">10 minutes</option><option value="1800">30 minutes</option><option value="3600">60 minutes</option><option value="0">Until I stop it</option></select></label>
@@ -136,7 +147,13 @@ a{color:var(--accent)}
       <span class="small muted" id="resMsg"></span>
     </div>
     <div id="storageWarn" class="note bad" style="display:none">This browser isn't letting the page save anything (private browsing or a strict setting), so results will be lost when you close this tab. Use <b>Export file</b> to keep them.</div>
-    <div style="overflow-x:auto;margin-top:12px"><table id="resTable"></table></div>
+    <p class="muted" id="resEmpty" style="margin-top:12px">No saved results yet.</p>
+    <div id="resBenchWrap"><h3 class="resh">Benchmarks</h3>
+      <p class="small muted" style="margin:0 0 6px">The best figure in each column is shown in green. Higher is better, except latency, where lower is better.</p>
+      <div style="overflow-x:auto"><table class="res" id="resTable"></table></div></div>
+    <div id="resStressWrap"><h3 class="resh">Stress tests</h3>
+      <p class="small muted" style="margin:0 0 6px">"End" is the speed at the end of the test as a share of the starting speed: green held up (93% or more), amber is mild throttling, red is clear throttling (below 85%).</p>
+      <div style="overflow-x:auto"><table class="res" id="resStress"></table></div></div>
   </div>
 </section>
 
@@ -896,15 +913,44 @@ function resultLine(r){
 }
 function renderResults(){
   const all = allResults();
-  if (!all.length) { $("resTable").innerHTML = `<tr><td class="muted">No saved results yet.</td></tr>`; return; }
-  const typeName = {benchmark:"Benchmark", stress:"Stress test"};
-  $("resTable").innerHTML = `<tr><th>Date</th><th>Device</th><th>Test</th><th>Result</th><th></th></tr>` + all.map((r,i) => `<tr>
-    <td class="small">${esc(new Date(r.date).toLocaleString())}</td>
-    <td class="small">${esc(r.device.name || "(unnamed)")}<br><span class="muted">${esc(r.device.os)} · ${esc(r.device.browser)}${r.device.threads ? " · " + esc(r.device.threads) + " thr" : ""}${r.device.gpu ? "<br>" + esc(r.device.gpu) : ""}</span></td>
-    <td class="small">${esc(typeName[r.type] || "")}${r.hidden ? '<br><span style="color:var(--bad)">tab was hidden</span>' : ""}</td>
-    <td class="num small">${esc(resultLine(r))}</td>
-    <td><button class="btn small" data-del="${i}" title="Delete this result">✕</button></td></tr>`).join("");
-  $("resTable").querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const a = allResults(); a.splice(+b.dataset.del, 1); setResults(a); renderResults(); });
+  const idx = all.map((r,i) => [r,i]);
+  const bench = idx.filter(([r]) => r.type === "benchmark"), str = idx.filter(([r]) => r.type === "stress");
+  $("resEmpty").style.display = all.length ? "none" : "";
+  $("resBenchWrap").style.display = bench.length ? "" : "none";
+  $("resStressWrap").style.display = str.length ? "" : "none";
+  const dateCell = r => { const d = new Date(r.date); return `<td class="small">${esc(d.toLocaleDateString())}<br><span class="muted">${esc(d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span>${r.hidden ? '<br><span style="color:var(--bad)">tab was hidden</span>' : ""}</td>`; };
+  const devCell = r => `<td class="small dev"><b>${esc(r.device.name || "(unnamed)")}</b><br><span class="muted">${esc(r.device.os)} · ${esc(r.device.browser)}${r.device.threads ? " · " + esc(r.device.threads) + " thr" : ""}${r.device.gpu ? "<br>" + esc(r.device.gpu) : ""}</span></td>`;
+  const delCell = i => `<td><button class="btn small" data-del="${i}" title="Delete this result">✕</button></td>`;
+  // Benchmarks: one column per figure, so devices line up row by row.
+  const cols = [
+    { get: r => r.single && r.single.score, d: 0, gs: true },
+    { get: r => r.multi && r.multi.score, d: 0, sub: r => r.multi && r.multi.threads ? r.multi.threads + " thr" : "" },
+    { get: r => r.ram && r.ram.read, d: 1, gs: true },
+    { get: r => r.ram && r.ram.write, d: 1 },
+    { get: r => r.ram && r.ram.copy, d: 1 },
+    { get: r => r.ram && r.ram.latency, d: 1, low: true },
+    { get: r => r.gpu && r.gpu.gflops, d: 0, gs: true },
+    { get: r => r.gpu && r.gpu.gbps, d: 1 },
+  ];
+  const fmt = (x, d) => x.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+  cols.forEach(c => { const v = bench.map(([r]) => c.get(r)).filter(x => typeof x === "number");
+    c.best = v.length >= 2 ? (c.low ? Math.min(...v) : Math.max(...v)) : null; });
+  $("resTable").innerHTML = `<tr><th rowspan="2">Date</th><th rowspan="2">Device</th><th colspan="2" class="grp gs">Processor <span class="u">(points)</span></th><th colspan="4" class="grp gs">Memory</th><th colspan="2" class="grp gs">Graphics</th><th rowspan="2"></th></tr>
+    <tr><th class="num gs">Single</th><th class="num">Multi</th><th class="num gs">Read<br><span class="u">GB/s</span></th><th class="num">Write<br><span class="u">GB/s</span></th><th class="num">Copy<br><span class="u">GB/s</span></th><th class="num">Latency<br><span class="u">ns</span></th><th class="num gs">Compute<br><span class="u">GFLOPS</span></th><th class="num">Copy<br><span class="u">GB/s</span></th></tr>`
+    + bench.map(([r,i]) => `<tr>${dateCell(r)}${devCell(r)}` + cols.map(c => { const x = c.get(r), cls = "num" + (c.gs ? " gs" : "");
+        if (typeof x !== "number") return `<td class="${cls} muted">–</td>`;
+        const sub = c.sub ? c.sub(r) : "";
+        return `<td class="${cls}${c.best != null && fmt(x, c.d) === fmt(c.best, c.d) ? " best" : ""}">${esc(fmt(x, c.d))}${sub ? `<br><span class="small muted">${esc(sub)}</span>` : ""}</td>`; }).join("")
+      + delCell(i) + `</tr>`).join("");
+  // Stress tests: start speed and how much of it was left at the end, for CPU and GPU separately.
+  const endCell = (p, gs) => { if (p == null) return `<td class="num${gs ? " gs" : ""} muted">–</td>`;
+    const c = p >= 93 ? "ok" : p >= 85 ? "warn" : "bad"; return `<td class="num${gs ? " gs" : ""}"><span class="${c}">${esc(Math.round(p))}%</span></td>`; };
+  const startCell = (x, gs) => `<td class="num${gs ? " gs" : ""}${x == null ? " muted" : ""}">${x == null ? "–" : esc(Math.round(x).toLocaleString())}</td>`;
+  $("resStress").innerHTML = `<tr><th rowspan="2">Date</th><th rowspan="2">Device</th><th rowspan="2" class="gs">Load</th><th rowspan="2" class="num">Duration</th><th colspan="2" class="grp gs">CPU</th><th colspan="2" class="grp gs">GPU</th><th rowspan="2"></th></tr>
+    <tr><th class="num gs">Start<br><span class="u">points</span></th><th class="num">End</th><th class="num gs">Start<br><span class="u">GFLOPS</span></th><th class="num">End</th></tr>`
+    + str.map(([r,i]) => { const t = r.stress; return `<tr>${dateCell(r)}${devCell(r)}<td class="gs">${esc(({cpu:"CPU", gpu:"GPU", both:"CPU + GPU"})[t.what])}</td><td class="num">${esc(fmtTime(t.secs))}</td>`
+      + startCell(t.cpuStart, true) + endCell(t.cpuEnd) + startCell(t.gpuStart, true) + endCell(t.gpuEnd) + delCell(i) + `</tr>`; }).join("");
+  $("tab-results").querySelectorAll("[data-del]").forEach(b => b.onclick = () => { const a = allResults(); a.splice(+b.dataset.del, 1); setResults(a); renderResults(); });
 }
 function flash(t){ $("resMsg").textContent = t; setTimeout(() => $("resMsg").textContent = "", 3000); }
 $("copyRes").onclick = async () => {
