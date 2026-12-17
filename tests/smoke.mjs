@@ -215,6 +215,16 @@ try {
     resSort = { bench: { key: "date", dir: -1 }, stress: { key: "date", dir: -1 } }; store.set("resSort", resSort);
     return byDate === "CBA" && best === "BAC" && rev === "ABC" && lat === "BAC" && pinned && afterDel === "AC"; }),
     "Results headings sort (missing figures last), Device column is pinned, and Delete removes the right row after sorting");
+  // Comparing against a baseline shows each figure as a % of it (latency inverted, so above 100% is always better).
+  check(await page.evaluate(() => { document.querySelector("button[data-tab=results]").click(); const dev = n => ({ name: n, os: "b", browser: "c" });
+    setResults([{ type: "benchmark", date: "2026-03-01T00:00:00.000Z", device: dev("A"), single: { score: 900 }, ram: { read: 20, latency: 120 } },
+                { type: "benchmark", date: "2026-03-02T00:00:00.000Z", device: dev("B"), single: { score: 1200 }, ram: { read: 30, latency: 90 } }]);
+    renderResults(); const sel = $("baseSel"); sel.value = "2026-03-01T00:00:00.000Z|A"; sel.dispatchEvent(new Event("change"));
+    const rowB = [...document.querySelectorAll("#resTable tbody tr")].find(tr => tr.cells[0].textContent.startsWith("B"));
+    const rels = [...rowB.querySelectorAll(".rel")].map(e => e.textContent).join(",");
+    const marked = document.querySelector("#resTable tr.base .tag") && $("baseNote").style.display === "";
+    setResults([]); renderResults(); const cleared = $("baseSel").value === "" && $("baseNote").style.display === "none"; store.set("baseline", "");
+    return rels === "133%,150%,133%" && marked && cleared; }), "baseline comparison shows each figure as a % of the chosen result, and resets when it's deleted");
   check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
   check(requests.length === 0, "no network requests" + (requests.length ? ": " + requests.join(", ") : ""));
 
