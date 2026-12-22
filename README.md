@@ -32,7 +32,7 @@ The screenshots show example results.
 2. Double-click it to open it in your browser. Chrome or Edge are recommended.
 3. Close other apps, plug in laptops and phones, keep the tab visible, and press **Run all**.
 
-Scores are relative to this tool only (higher is better, except RAM latency, where lower is better). Compare devices using the same browser.
+Scores are relative to this tool only (higher is better, except RAM latency, where lower is better). Compare devices using the same browser with the same settings: energy-saving modes can lower scores, and security settings that turn off JavaScript optimisation can cut CPU scores by 90% or more. The Benchmark tab lists where to find these settings.
 
 ## Limits of a web page
 

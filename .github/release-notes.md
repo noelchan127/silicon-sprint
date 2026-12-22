@@ -1,3 +1,29 @@
+## Next release (not released yet; merge into the new version's notes and remove this heading and the 1.2.0 notes when releasing)
+
+### New
+- Benchmark tab: a note that browser settings can change scores (energy saver, JavaScript optimisation and graphics acceleration), with where to find each one.
+
+### Improved
+- The header is much smaller on phones, and no longer stays pinned on short (landscape) screens.
+- Menus, scroll bars and other browser-drawn parts now match the dark theme.
+- The theme switches with your device while the page is open, until you pick one.
+- Import says how many results were already in the list, and when older ones don't fit (the newest 300 are kept).
+- About: updated the list of browsers that support the GPU tests.
+
+### Fixed
+- CPU + GPU stress tests on devices where the GPU can't start were labelled and saved as CPU + GPU. They're now shown and saved as CPU.
+- Stop did nothing, and the page could stay stuck, if the browser never finished starting the test's background threads.
+- Scores shown after pressing Stop disappeared when the page was reloaded.
+- If a CPU test failed partway through Run all, the tests that had already finished weren't saved.
+- Import could say results were imported when they had been left out because the list was full.
+- Export file names used the UTC date, which could be a day out.
+- Copy as text could say "Copied." when copying had failed.
+- The stress graph's time label could fall behind the real elapsed time.
+
+Scores are measured exactly as before.
+
+---
+
 ## Silicon Sprint 1.2.0
 
 **Use it online:** [noelchan127.github.io/silicon-sprint](https://noelchan127.github.io/silicon-sprint/). It works offline after your first visit, and your browser can install it as an app.

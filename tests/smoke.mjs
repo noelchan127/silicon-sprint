@@ -257,6 +257,49 @@ try {
     setResults([]); renderResults(); resSort = { bench: { key: "date", dir: -1 }, stress: { key: "date", dir: -1 } }; store.set("resSort", resSort);
     return sameWeight && arrowByTitle && unitFlush && rounded && stale && focusKept; }),
     "winning-cell % isn't thinner, sort arrow sits by the title, fractional End is coloured as shown, deleting the baseline forgets it, focus stays after delete");
+  // Browser settings note on the Benchmark tab, with where to find each setting.
+  await page.click("button[data-tab=bench]");
+  check(await page.isVisible("#settingsNote") && !(await page.isVisible("#settingsNote ul")), "Benchmark tab shows the browser settings note, with the details folded away");
+  await page.click("#settingsNote summary");
+  check(/Edge, energy saver[\s\S]*JavaScript optimization[\s\S]*Lockdown Mode/.test(await page.innerText("#settingsNote ul")), "the note opens to show where the settings are");
+  // Stop works, and a run gives up, when background threads never start.
+  check(await page.evaluate(async () => { const W = Worker; window.Worker = class { postMessage(){} terminate(){} };
+    try { const run = runBench("single"); setTimeout(() => { stopFlag = true; }, 300); const r = await Promise.race([run.then(() => "ended"), sleep(4000).then(() => "stuck")]);
+      stopFlag = false; const e = await startWorkers(1, "int", { readyMs: 300 }).then(() => "", e => e.message);
+      return r === "ended" && !busy && $("benchStatus").textContent === "Stopped." && /didn't start in time/.test(e); }
+    finally { window.Worker = W; killWorkers(); } }), "Stop works while threads are loading, and threads that never load time out");
+  // Scores left on screen after Stop survive a reload; a test that fails keeps the ones that finished.
+  check(await page.evaluate(async () => { const bc = benchCpu, was = allResults(); setResults([]); lastScores = {};
+    try { benchCpu = async k => { if (k === "multi") throw new Error("stopped"); return { score: 111, int: 1, float: 1, mem: 1, threads: 1 }; }; await runBench("all");
+      const stopped = store.get("lastScores", {}).single.score === 111 && allResults().length === 0;
+      benchCpu = async k => { if (k === "multi") throw new Error("test failure"); return { score: 222, int: 1, float: 1, mem: 1, threads: 1 }; }; await runBench("all");
+      return stopped && allResults().length === 1 && allResults()[0].single.score === 222 && /finished were saved/.test($("benchStatus").textContent); }
+    finally { benchCpu = bc; setResults(was); } }), "stopped scores survive a reload, and a failed run saves the tests that finished");
+  // CPU + GPU on a device with no usable GPU is shown and saved as a CPU test.
+  check(await page.evaluate(async () => { const ig = initGpu, was = allResults(); initGpu = async () => { gpuError = "test: no GPU"; return null; }; setResults([]);
+    let during = ""; setTimeout(() => { during = $("stressStatus").textContent; }, 5000); setTimeout(() => { stopFlag = true; }, 11500);
+    try { $("threads").value = 1; $("stressWhat").value = "both"; await runStress(); const t = allResults()[0].stress;
+      return during.startsWith("Running CPU load") && t.what === "cpu" && t.gpuStopped === undefined && t.cpuStart > 0; }
+    finally { initGpu = ig; setResults(was); } }), "CPU + GPU stress without a GPU is labelled and saved as CPU only");
+  // Import messages, copy failure.
+  check(await page.evaluate(async () => { const was = allResults(), mk = (n, d) => ({ type: "benchmark", date: d, device: { name: n }, single: { score: 1 } });
+    const imp = async a => { await $("importRes").onchange({ target: { files: [new File([JSON.stringify(a)], "a.json")] } }); return $("resMsg").textContent; };
+    try { setResults([mk("a", "2026-06-01T00:00:00.000Z")]); const same = await imp([mk("a", "2026-06-01T00:00:00Z")]);
+      setResults(Array.from({ length: 300 }, (_, i) => mk("n", new Date(Date.UTC(2026, 5, 1) + i * 1e5).toISOString()))); const full = await imp([mk("old", "2020-01-01T00:00:00Z")]);
+      return same === "Imported 0 results. 1 already in the list." && full.startsWith("Imported 0 results. Only the newest 300") && allResults().length === 300; }
+    finally { setResults(was); } }), "import says when results were already there or didn't fit");
+  check(await page.evaluate(async () => { const ex = document.execCommand; Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("no")) }, configurable: true }); document.execCommand = () => false;
+    try { await $("copyRes").onclick(); return $("resMsg").textContent.startsWith("Copy failed"); } finally { document.execCommand = ex; delete navigator.clipboard; } }), "a failed copy doesn't say Copied");
+  // Export uses the local date; the theme follows the device until one is picked; the phone header stays small.
+  const syd = await browser.newContext({ timezoneId: "Australia/Sydney", colorScheme: "dark", viewport: { width: 360, height: 740 } }); const sp = await syd.newPage();
+  await sp.goto(page_url);
+  check(await sp.evaluate(() => localDate(new Date("2026-12-22T14:08:00Z")) === "2026-12-23"), "export file name uses the local date");
+  const theme = async () => { await sp.waitForTimeout(300); return sp.evaluate(() => document.documentElement.dataset.theme + "/" + getComputedStyle(document.documentElement).colorScheme); };
+  const t1 = await theme(); await sp.emulateMedia({ colorScheme: "light" }); const t2 = await theme();
+  await sp.click("#themeBtn"); await sp.emulateMedia({ colorScheme: "dark" }); await theme(); await sp.emulateMedia({ colorScheme: "light" }); const t3 = await theme();
+  check(t1 === "dark/dark" && t2 === "light/light" && t3 === "dark/dark", "theme follows the device until one is picked");
+  check(await sp.evaluate(() => document.querySelector("header").offsetHeight <= 90 && document.documentElement.scrollWidth <= innerWidth), "phone header is compact and nothing overflows sideways");
+  await syd.close();
   check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
   check(requests.length === 0, "no network requests" + (requests.length ? ": " + requests.join(", ") : ""));
 
