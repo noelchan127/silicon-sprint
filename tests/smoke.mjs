@@ -347,16 +347,39 @@ try {
     finally { setBaseline(""); setResults(was); lastScores = ls; renderResults(); renderScores(); } }), "Undo restores a deleted result and its baseline, receives focus on an empty table, and refreshes Benchmark scores");
   // Header theme button doesn't overlap nav buttons on narrow windows (560-600 px); null JSON import and early GPU crash summary work cleanly; Copy as text includes Quick/Precise.
   const mid = await browser.newPage({ viewport: { width: 580, height: 700 } });
-  await mid.goto(page_url);
-  check(await mid.evaluate(() => { const tb = $("themeBtn").getBoundingClientRect();
-    return [...document.querySelectorAll("#nav button")].every(b => { const r = b.getBoundingClientRect(); return tb.right <= r.left || tb.left >= r.right || tb.bottom <= r.top || tb.top >= r.bottom; }); }), "theme button does not overlap nav tabs on 580 px screens");
+  await mid.goto(page_url); const overlaps = [];
+  for (let w = 320; w <= 900; w += 20) { await mid.setViewportSize({ width: w, height: 700 });   // where it happens depends on the font, so try them all
+    if (await mid.evaluate(() => { const tb = $("themeBtn").getBoundingClientRect();
+      return document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll("#nav button")].some(b => { const r = b.getBoundingClientRect(); return !(tb.right <= r.left || tb.left >= r.right || tb.bottom <= r.top || tb.top >= r.bottom); }); })) overlaps.push(w); }
+  check(overlaps.length === 0, "theme button never overlaps the tabs and nothing overflows, 320-900 px" + (overlaps.length ? ": " + overlaps.join() : ""));
   await mid.close();
   check(await page.evaluate(async () => { await $("importRes").onchange({ target: { files: [new File(["null"], "null.json")] } }); return $("resMsg").textContent === "Could not read that file: not a results file"; }), "importing JSON null reports a clean error");
   check(await page.evaluate(() => { stress = { cpu: Array(15).fill(100), gpu: Array(5).fill(100), gpuErr: "GPU load stopped: test", elapsed: 15, dur: 0, what: "both" };
-    stressSummary(true); return $("stressGrid").textContent.includes("stopped"); }), "early GPU crash (<10 s) still shows GPU stopped in stress summary");
+    stressSummary(true); return $("stressGrid").textContent.includes("stopped (see above)"); }), "early GPU crash (<10 s) still shows GPU stopped in stress summary");
   check(await page.evaluate(async () => { const was = allResults(); let copied = ""; Object.defineProperty(navigator, "clipboard", { value: { writeText: async t => { copied = t; } }, configurable: true });
     try { setResults([{ type: "benchmark", method: 2, len: "precise", date: "2026-03-01T00:00:00.000Z", device: { name: "P", os: "Linux", browser: "Chrome 1" }, single: { score: 1000 } }]); await $("copyRes").onclick(); return copied.includes("benchmark (Precise)"); }
     finally { setResults(was); delete navigator.clipboard; } }), "Copy as text includes Quick/Precise mode");
+  // Renaming a saved result: Enter saves, Escape cancels, clicking elsewhere saves without losing the click, and the baseline follows the name.
+  check(await page.evaluate(async () => { const was = allResults(), mk = (n, d) => ({ type: "benchmark", method: 2, date: d, device: { name: n, os: "b", browser: "c" }, single: { score: 900 } });
+    try { document.querySelector("button[data-tab=results]").click(); setResults([mk("", "2026-03-02T00:00:00.000Z"), mk("B", "2026-03-01T00:00:00.000Z")]); setBaseline("2026-03-02T00:00:00.000Z|"); renderResults();
+      const edit = (i, v, key) => { document.querySelector(`#resTable [data-ren="${i}"]`).click(); const inp = document.querySelector(".devhead input"); inp.value = v; if (key) inp.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); return inp; };
+      edit(0, "  <i id=inj3>Laptop ", "Enter"); const a = allResults()[0].device.name === "<i id=inj3>Laptop" && !document.getElementById("inj3") && baselineKey.endsWith("|<i id=inj3>Laptop") && $("baseNote").textContent.includes("Laptop") && document.activeElement.dataset.ren === "0";
+      edit(1, "zzz", "Escape"); const b = allResults()[1].device.name === "B" && !document.querySelector(".devhead input");
+      edit(1, "C"); document.activeElement.blur(); const c = allResults()[1].device.name === "C" && document.querySelectorAll("#resTable tbody tr")[1].cells[0].textContent.startsWith("C");
+      const inp = edit(1, "D"); saveResult(mk("new", "")); const kept = inp.isConnected; inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); const all = allResults(), d = kept && all.length === 3 && all[2].device.name === "D" && all[0].device.name !== "D" && document.querySelectorAll("#resTable tbody tr").length === 3;
+      await $("importRes").onchange({ target: { files: [new File([JSON.stringify([mk("B", "2026-03-01T00:00:00.000Z")])], "a.json")] } }); return a && b && c && d && allResults().length === 3; }
+    finally { setBaseline(""); setResults(was); renderResults(); } }), "saved results can be renamed safely, and the baseline and imports still recognise them");
+  // Software graphics is noted on the stress test and the device info; boxes hold their place until there's a figure.
+  check(await page.evaluate(() => { stress = { cpu: [1,1], gpu: [1,1], elapsed: 2, dur: 60, what: "both" }; stressSummary(false); const live = $("stressGrid").textContent.match(/measuring/g).length === 2;
+    stress = { cpu: [], gpu: Array(60).fill(5), elapsed: 60, dur: 60, what: "gpu", gpuSoft: true }; const notes = stressSummary(true).some(n => /ran in software/.test(n[1]));
+    const c = cleanResult({ type: "stress", date: "2026-03-01T00:00:00Z", device: {}, stress: { what: "gpu", secs: 60, gpuSoft: true } }); return live && notes && flags(c).map(f => f[0]).join() === "software graphics"; }), "stress test marks software graphics and shows it's measuring at first");
+  if (hasGpu) check(await page.evaluate(() => $("devInfo").textContent.includes("(software)")), "This device says when graphics run in software");
+  // Latency: a stalled thread doesn't throw away the others' readings, and a failed second pass keeps the first.
+  check(await page.evaluate(async () => { const c = [0, 0], snaps = [[{ c: 0, t: 0 }, { c: 0, t: 0 }]]; let t1 = 0; for (let k = 1; k <= 10; k++) { c[0] += 25; if (k % 3 === 0) { c[1] += 15; t1 = k*250; } snaps.push([{ c: c[0], t: k*250 }, { c: c[1], t: t1 }]); }
+    const rt = runRamTest, th = $("threads").value; let lats = 0; $("threads").value = 8; stopFlag = false;
+    try { runRamTest = async (n, t) => { if (t === "lat" && ++lats > 1) { const e = new Error("no memory"); e.alloc = true; throw e; } return { rate: 1e7, dip: 0, bytes: 64*MB, reduced: false, slow: false }; };
+      const r = await benchRam(0, 1); return Math.abs(measured(snaps, true).rate - 100) < 0.01 && lats === 2 && r.latency === 100; }
+    finally { runRamTest = rt; $("threads").value = th; } }), "latency survives a stalled thread and a second pass that can't get memory");
   // Scores say what they mean, and compare with the baseline once there is one.
   check(await page.evaluate(() => { const was = allResults(), ls = lastScores; try { lastScores = { single: { score: 1930 }, ram: { read: 40, latency: 60 } }; setResults([{ type: "benchmark", date: "2026-03-01T00:00:00.000Z", device: { name: "<i id=inj2>Base" }, single: { score: 965 }, ram: { read: 20, latency: 120 } }]);
       setBaseline(""); renderScores(); const a = $("scoreGrid").textContent.includes("1.9× the reference core"); setBaseline("2026-03-01T00:00:00.000Z|<i id=inj2>Base"); renderScores();

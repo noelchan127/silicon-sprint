@@ -81,6 +81,7 @@ h3.resh{font-size:14px;margin:18px 0 6px}
 .res tr.base td{background:var(--panel2)}
 .res .basebtn{font:inherit;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);background:none;border:1px solid var(--line);border-radius:4px;padding:1px 5px;cursor:pointer;white-space:nowrap}
 .res .devhead{display:inline-flex;flex-wrap:wrap;gap:3px 6px;align-items:baseline}
+.res .renbtn{background:none;border:0;padding:2px;margin:-2px 0;color:var(--muted);cursor:pointer;line-height:0;align-self:center}.res .renbtn svg{width:14px;height:14px}.res .renbtn:hover{color:var(--accent)}.res .devhead input{width:150px;padding:3px 6px;font-size:13px}
 .res .basebtn:hover{color:var(--accent);border-color:var(--accent)}
 .res .basebtn.on{color:#fff;background:var(--fill);border-color:var(--fill)}
 .res .stick{position:sticky;left:0;z-index:1;background:var(--panel);box-shadow:inset -1px 0 0 var(--line)}
@@ -93,7 +94,7 @@ details.about{font-size:15px}details.about>summary{font-weight:650}
 .res,.res tbody{display:block}.res thead{display:none}
 .res tbody tr{display:grid;grid-template-columns:repeat(4,1fr);gap:10px 8px;position:relative;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
 .res tbody td,.res tbody td.num,.res tbody td.gs{display:block;border:0;padding:0;text-align:left;background:none}
-.res tbody td.dev,.res tbody td.date{grid-column:1/-1}.res tbody td.dev{position:static;z-index:auto;box-shadow:none;background:none;padding-right:48px;min-width:0}.res td.date br{display:none}.res td.date .sep{display:inline}.res td.date{margin-top:-6px;color:var(--muted)}
+.res tbody td.dev,.res tbody td.date{grid-column:1/-1}.res tbody td.dev{position:static;z-index:auto;box-shadow:none;background:none;padding-right:48px;min-width:0}.res td.date br{display:none}.res td.date .sep{display:inline}.res .renbtn{padding:9px;margin:-9px -5px}.res td.date{margin-top:-6px;color:var(--muted)}
 .res tbody td.w2{grid-column:span 2}.res tbody td.none{display:none}
 .res td[data-l]::before{content:attr(data-l);display:block;white-space:pre-line;font-size:11px;line-height:1.35;font-weight:400;color:var(--muted)}
 .res td.best .val::before{content:"★ ";color:var(--accent);font-size:11px}
@@ -465,10 +466,13 @@ const fromReadings = v => { const rate = topHalf(v); return { rate, dip: rate > 
 /** Work out the rate from a series of snapshots: all threads together, or the fastest single thread. */
 function measured(snaps, best){
   const a = snaps[0], z = snaps[snaps.length-1], rows = [];
+  if (best) {   // each thread on its own, so one that stalls doesn't throw away the others' readings
+    const each = a.map((_, i) => { const v = []; let p = a[i]; for (let k=1; k<snaps.length; k++) { const x = snaps[k][i]; if (p && x && x.t > p.t) { v.push((x.c - p.c) / ((x.t - p.t) / 1000)); p = x; } } return v; }).filter(v => v.length >= 4);
+    return each.length ? each.map(fromReadings).reduce((x, y) => y.rate > x.rate ? y : x) : { rate: bestRateBetween(a, z), dip: 0 };
+  }
   for (let k=1; k<snaps.length; k++) { const p = snaps[k-1], q = snaps[k]; if (q.every((x, i) => x && p[i] && x.t > p[i].t)) rows.push(q.map((x, i) => (x.c - p[i].c) / ((x.t - p[i].t) / 1000))); }
-  if (rows.length < 4) return { rate: best ? bestRateBetween(a, z) : rateBetween(a, z), dip: 0 };   // very short test, or far more threads than cores
-  if (!best) return fromReadings(rows.map(r => r.reduce((x, y) => x + y, 0)));
-  return a.map((_, i) => fromReadings(rows.map(r => r[i]))).reduce((x, y) => y.rate > x.rate ? y : x);
+  if (rows.length < 4) return { rate: rateBetween(a, z), dip: 0 };   // very short test, or far more threads than cores
+  return fromReadings(rows.map(r => r.reduce((x, y) => x + y, 0)));
 }
 async function waitMs(ms, onTick, check){
   const t0 = performance.now();
@@ -615,7 +619,9 @@ async function benchRam(progBase, progSpan){
   for (let i=0;i<steps.length;i++){
     const [t, name, count] = steps[i];
     $("benchStatus").textContent = roundText + `RAM: ${name}` + (t === "lat" ? "…" : ` on ${n} thread${n>1?"s":""}…`);
-    const r = await runRamTest(count, t, t === "lat" ? sz.lat : sz.bw, L, p => setProg(progBase + progSpan*(i+p)/steps.length));
+    let r;
+    try { r = await runRamTest(count, t, t === "lat" ? sz.lat : sz.bw, L, p => setProg(progBase + progSpan*(i+p)/steps.length)); }
+    catch(e) { if (e.alloc && t === "lat" && latRate > 0) continue; throw e; }   // not enough memory for the optional second pass: the first one stands
     if (t !== "lat") noteDip("RAM " + name, r.dip);
     const mb = Math.round(r.bytes / MB);
     if (t === "lat") { latRate = Math.max(latRate, r.rate); res.latMB = Math.min(res.latMB || Infinity, mb); if (r.reduced) res.latReduced = true; }
@@ -767,7 +773,7 @@ const geomean = a => Math.exp(a.reduce((s,x)=>s+Math.log(Math.max(x,1e-9)),0)/a.
 /* ---------- BENCHMARK TAB ---------- */
 let lastScores = store.get("lastScores", {});
 /** The saved result chosen as baseline in the Results tab, if it still exists. */
-function baselineResult(){ return baselineKey ? allResults().find(r => r.type === "benchmark" && r.date + "|" + (r.device.name || "") === baselineKey) || null : null; }
+function baselineResult(){ return baselineKey ? allResults().find(r => r.type === "benchmark" && baseKey(r) === baselineKey) || null : null; }
 /** A figure as a % of the baseline's (latency inverted, so above 100% is always better), or null. */
 function relPct(c, base, x){ const b = base && c.get(base); return typeof b === "number" && b > 0 && typeof x === "number" && x > 0 ? Math.round((c.low ? b / x : x / b) * 100) : null; }
 const relClass = p => p >= 105 ? "up" : p <= 95 ? "down" : "same";
@@ -960,7 +966,8 @@ function stressSummary(final){
   const longEnough = Math.round(stress.elapsed || 0) >= 45;   // same rule as the Results table (saved seconds)
   const evalArr = (arr, name) => {
     if (name === "GPU" && stress.gpuErr) { if (arr.length) h += box("GPU", "–", "stopped (see above)"); return; }   // a crash, not throttling
-    const b = baseline(arr), pct = endPct(arr); if (pct == null) return;
+    const b = baseline(arr), pct = endPct(arr);
+    if (pct == null) { if (!final && (stress.what === "both" || stress.what === name.toLowerCase())) h += box(name + " now", "…", "measuring, ready after 10 s"); return; }
     const minV = Math.min(...arr.slice(2)) / b * 100;
     h += box(name + (final ? " at end" : " now"), Math.round(pct) + "%", "lowest " + Math.round(minV) + "% of start");
     const pr = Math.round(pct);   // judge the rounded figure that is shown and saved
@@ -975,7 +982,8 @@ function stressSummary(final){
   if (final && ran > 0 && !longEnough) notes.push(["info", "Run for at least a minute to judge throttling."]);
   if (stress.gpuErr) notes.push(["bad", stress.gpuErr]);
   if (stress.hidden) notes.push(["bad", "The tab was hidden during the test, so drops in the graph may be caused by the browser, not the device."]);
-  if (final && slowJs && stress.what !== "gpu" && stress.cpu.length) notes.push(["bad", "JavaScript optimisation seems to be off in this browser, so CPU speeds are far too low. The saved result is marked \"slow browser\". See the settings list on the Benchmark tab."]);
+  if (final && slowJs && stress.what !== "gpu" && stress.cpu.length) notes.push(["bad", "JavaScript optimisation seems to be off in this browser, so CPU speeds are far too low. See the settings list on the Benchmark tab."]);
+  if (final && stress.gpuSoft && stress.gpu.length) notes.push(["bad", "The GPU load ran in software on the processor, not on a graphics chip, so this doesn't show how the graphics chip holds up. Turn on graphics acceleration in the browser's settings."]);
   $("stressGrid").innerHTML = h;
   $("stressNotes").innerHTML = notes.map(([c,t]) => `<div class="note ${c}">${esc(t)}</div>`).join("");
   return notes;
@@ -992,7 +1000,7 @@ async function runStress(){
   setBusy("stress"); stopFlag = false; checkSlowJs();
   const what = $("stressWhat").value, dur = +$("stressDur").value;
   stress = { cpu: [], gpu: [], dur, what };
-  $("stressNotes").innerHTML = "";
+  drawStress(); stressSummary(false);   // clear the previous run
   const useCpu = what !== "gpu", useGpu = what !== "cpu";
   let kernel = null, gpuDone = null, gpuWork = 0, gpuLastT = 0, gpuStop = false, meter = null;
   try {
@@ -1001,6 +1009,7 @@ async function runStress(){
       const g = await initGpu();
       if (!g) stress.gpuErr = "GPU load not started: " + gpuError;
       else {
+        if (isSoftGpu(g.adapter, g.info)) stress.gpuSoft = true;
         try { kernel = await makeFmaKernel(g); await kernel.tune(); }
         catch(e) {
           if (e.message === "stopped") throw e;
@@ -1052,7 +1061,7 @@ async function runStress(){
   const secs = Math.round(stress.elapsed || 0);
   if (secs >= 10) {
     const pct = a => { const p = endPct(a); return p == null ? null : Math.round(p); };
-    saveResult({ type:"stress", stress: { what: stress.what, secs, cpuEnd: pct(stress.cpu), gpuEnd: stress.gpuErr ? null : pct(stress.gpu), cpuStart: Math.round(baseline(stress.cpu))||null, gpuStart: Math.round(baseline(stress.gpu))||null, gpuStopped: (kernel && stress.gpuErr) ? true : undefined }, hidden: stress.hidden || undefined, slow: (slowJs && stress.what !== "gpu") || undefined });
+    saveResult({ type:"stress", stress: { what: stress.what, secs, cpuEnd: pct(stress.cpu), gpuEnd: stress.gpuErr ? null : pct(stress.gpu), cpuStart: Math.round(baseline(stress.cpu))||null, gpuStart: Math.round(baseline(stress.gpu))||null, gpuStopped: (kernel && stress.gpuErr) ? true : undefined, gpuSoft: (kernel && stress.gpuSoft) || undefined }, hidden: stress.hidden || undefined, slow: (slowJs && stress.what !== "gpu") || undefined });
   }
   setBusy(null);
 }
@@ -1065,7 +1074,8 @@ function saveResult(r){
   r.date = new Date().toISOString(); r.device = deviceSummary(); r.version = VERSION;
   const all = allResults().slice(); all.unshift(cleanResult(r) || r); if (all.length > 300) all.length = 300;
   setResults(all);
-  if ($("tab-results").classList.contains("active")) renderResults();   // a run can finish while the Results tab is open
+  if (renaming) redrawAfterRename = true;   // don't wipe a name being typed
+  else if ($("tab-results").classList.contains("active")) renderResults();   // a run can finish while the Results tab is open
 }
 const memResults = [];
 let resultsInMemory = false;   // true once the browser refused to store results (private browsing, or storage full)
@@ -1106,6 +1116,7 @@ function cleanResult(r){
     if (!t || typeof t !== "object" || !["cpu","gpu","both"].includes(t.what) || num(t.secs, 0, 1e7) == null) return null;
     out.stress = { what: t.what, secs: t.secs, cpuEnd: num(t.cpuEnd, 0, 1e4), gpuEnd: num(t.gpuEnd, 0, 1e4), cpuStart: num(t.cpuStart), gpuStart: num(t.gpuStart) };
     if (t.gpuStopped === true) out.stress.gpuStopped = true;
+    if (t.gpuSoft === true) out.stress.gpuSoft = true;
   } else return null;
   return out;
 }
@@ -1114,7 +1125,7 @@ function flags(r){ const a = [], m = r.ram || {};
   if (r.type === "benchmark" && !r.method) a.push(["older scoring", "Measured by version 1.2.0 or earlier, which could read too low, by up to about a third in Quick mode. Run it again for a fair comparison"]);
   if (r.hidden) a.push(["tab was hidden", "The tab was hidden during the test, so figures may be too low"]);
   if (r.slow) a.push(["slow browser", "JavaScript optimisation seemed to be off, so CPU figures are far too low"]);
-  if (r.gpu && r.gpu.soft) a.push(["software graphics", "The GPU test ran on the processor, not a graphics chip"]);
+  if ((r.gpu && r.gpu.soft) || (r.stress && r.stress.gpuSoft)) a.push(["software graphics", "The GPU test ran on the processor, not a graphics chip"]);
   if (m.reduced || m.latReduced) a.push(["smaller RAM block", "The browser couldn't set aside the full memory block, so RAM figures may be off"]);
   if (m.slowRead) a.push(["slow RAM read", "The fast read routine wasn't available, so RAM read may be too low"]);
   return a; }
@@ -1178,6 +1189,13 @@ function setSort(table, key){
 }
 /** Redrawing the table replaces its buttons; put keyboard focus back on the one that was pressed. */
 function refocus(sel){ const b = $("tab-results").querySelector(sel); if (b) b.focus(); }
+/** What a baseline is remembered by. */
+const baseKey = r => r.date + "|" + (r.device.name || "");
+function showBaseNote(base){
+  $("baseNote").textContent = base
+    ? `Comparing with ${base.device.name || "(unnamed)"} (100%). Above 100% is better, including latency, where it means lower (quicker). Click Baseline again to stop comparing.`
+    : "To compare every result with one device, click Set baseline next to it.";
+}
 function renderResults(){
   const all = allResults();
   const idx = all.map((r,i) => [r,i]);   // i = position in the saved list, used by Delete, so it survives sorting
@@ -1189,18 +1207,16 @@ function renderResults(){
   const th = (table, key, label, cls = "", attrs = "") => { const st = resSort[table], on = st.key === key, [title, unit] = label.split("<br>");
     return `<th scope="col" class="sort${on ? " on" : ""}${cls ? " " + cls : ""}"${attrs}${on ? ` aria-sort="${st.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${table}:${key}" title="Sort by this column">${title}${on ? `<span class="arr" aria-hidden="true">${st.dir < 0 ? "▼" : "▲"}</span>` : ""}${unit ? "<br>" + unit : ""}</button></th>`; };
   const dateCell = r => { const d = new Date(r.date); return `<td class="small date">${esc(DATE_FMT.format(d))}<span class="sep"> · </span><br><span class="muted">${esc(TIME_FMT.format(d))}${LEN_NAME[r.len] ? " · " + LEN_NAME[r.len] : ""}</span></td>`; };
-  const devCell = (r, isBase, baseBtn) => `<td class="small dev stick"><span class="devhead"><b>${esc(r.device.name || "(unnamed)")}</b>${baseBtn
+  const PENCIL = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 20l1-5L16 4l4 4L9 19z"/></svg>`;
+  const devCell = (r, i, isBase, baseBtn) => `<td class="small dev stick"><span class="devhead"><b>${esc(r.device.name || "(unnamed)")}</b><button type="button" class="renbtn" data-ren="${i}" title="Rename" aria-label="Rename ${esc(r.device.name || "(unnamed)")}">${PENCIL}</button>${baseBtn
       ? `<button type="button" class="basebtn${isBase ? " on" : ""}" data-base="${esc(isBase ? "" : baseKey(r))}" aria-pressed="${isBase}" title="${isBase ? "Stop comparing" : "Compare every other result with this one"}">${isBase ? "Baseline" : "Set baseline"}</button>` : ""}</span><br><span class="muted">${esc([r.device.os, r.device.browser, r.device.threads ? r.device.threads + " thr" : ""].filter(Boolean).join(" · "))}${r.device.gpu ? "<br>" + esc(r.device.gpu) : ""}</span>${flags(r).length ? "<br>" + flags(r).map(([t, why]) => `<span class="flag" title="${esc(why)}">${esc(t)}</span>`).join("") : ""}</td>`;
   const delCell = i => `<td class="del"><button class="btn small" data-del="${i}" title="Delete this result" aria-label="Delete this result">✕</button></td>`;
   // Benchmarks: one column per figure, so devices line up row by row. Device comes first and stays in view when scrolling sideways.
   const cols = BENCH_COLS.map(c => Object.assign({}, c));
   // Baseline: one saved benchmark that every other row is compared with, picked by its date and device name.
-  const baseKey = r => r.date + "|" + (r.device.name || "");
   const base = baselineKey ? (bench.find(([r]) => baseKey(r) === baselineKey) || [null])[0] : null;
   if (!base && baselineKey) setBaseline("");   // its result was deleted: forget it, so a later import doesn't bring it back as baseline
-  $("baseNote").textContent = base
-    ? `Comparing with ${base.device.name || "(unnamed)"} (100%). Above 100% is better, including latency, where it means lower (quicker). Click Baseline again to stop comparing.`
-    : "To compare every result with one device, click Set baseline next to it.";
+  showBaseNote(base);
   // Relative performance against the baseline: higher is better for every column (latency is inverted).
   const rel = (c, r, x) => { const p = r === base ? null : relPct(c, base, x); return p == null ? "" : `<br><span class="small rel ${relClass(p)}">${esc(NUM_FMT[0].format(p))}%</span>`; };
   const fmt = (x, d) => NUM_FMT[d].format(x);
@@ -1209,7 +1225,7 @@ function renderResults(){
   const u = t => `<br><span class="u">${t}</span>`;
   $("resTable").innerHTML = `<thead><tr>${th("bench","device","Device","stick",' rowspan="2"')}${th("bench","date","Date","",' rowspan="2"')}<th scope="colgroup" colspan="2" class="grp gs c-cpu"><b>Processor</b> <span class="u">(points)</span></th><th scope="colgroup" colspan="4" class="grp gs c-ram"><b>Memory</b></th><th scope="colgroup" colspan="2" class="grp gs c-gpu"><b>Graphics</b></th><th rowspan="2"></th></tr>
     <tr>${th("bench","single","Single","num gs")}${th("bench","multi","Multi","num")}${th("bench","read","Read"+u("GB/s"),"num gs")}${th("bench","write","Write"+u("GB/s"),"num")}${th("bench","copy","Copy"+u("GB/s"),"num")}${th("bench","latency","Latency"+u("ns"),"num")}${th("bench","gflops","Compute"+u("GFLOPS"),"num gs")}${th("bench","gbps","Copy"+u("GB/s"),"num")}</tr></thead><tbody>`
-    + bench.map(([r,i]) => `<tr${r === base ? ' class="base"' : ""}>${devCell(r, r === base, true)}${dateCell(r)}` + cols.map(c => { const x = c.get(r), cls = "num" + (c.gs ? " gs" : "") + (c.w2 ? " w2" : ""), lab = ` data-l="${esc(c.l)}"`;
+    + bench.map(([r,i]) => `<tr${r === base ? ' class="base"' : ""}>${devCell(r, i, r === base, true)}${dateCell(r)}` + cols.map(c => { const x = c.get(r), cls = "num" + (c.gs ? " gs" : "") + (c.w2 ? " w2" : ""), lab = ` data-l="${esc(c.l)}"`;
         if (typeof x !== "number") return `<td class="${cls} muted none"${lab}>–</td>`;
         const sub = c.sub ? c.sub(r) : "";
         return `<td class="${cls}${c.best != null && fmt(x, c.d) === c.best ? " best" : ""}"${lab}><span class="val">${esc(fmt(x, c.d))}</span>${sub ? `<br><span class="small muted">${esc(sub)}</span>` : ""}${rel(c, r, x)}</td>`; }).join("")
@@ -1221,7 +1237,7 @@ function renderResults(){
   const startCell = (x, lab) => `<td class="num gs${x == null ? " muted none" : ""}" data-l="${lab}">${x == null ? "–" : esc(NUM_FMT[0].format(x))}</td>`;
   $("resStress").innerHTML = `<thead><tr>${th("stress","device","Device","stick",' rowspan="2"')}${th("stress","date","Date","",' rowspan="2"')}${th("stress","load","Load","gs",' rowspan="2"')}${th("stress","secs","Duration","num",' rowspan="2"')}<th scope="colgroup" colspan="2" class="grp gs c-cpu"><b>CPU</b></th><th scope="colgroup" colspan="2" class="grp gs c-gpu"><b>GPU</b></th><th rowspan="2"></th></tr>
     <tr>${th("stress","cpuStart","Start"+u("points"),"num gs")}${th("stress","cpuEnd","End","num")}${th("stress","gpuStart","Start"+u("GFLOPS"),"num gs")}${th("stress","gpuEnd","End","num")}</tr></thead><tbody>`
-    + str.map(([r,i]) => { const t = r.stress; return `<tr>${devCell(r)}${dateCell(r)}<td class="gs w2" data-l="Load">${esc(WHAT_NAME[t.what])}</td><td class="num w2" data-l="Duration">${esc(fmtTime(t.secs))}</td>`
+    + str.map(([r,i]) => { const t = r.stress; return `<tr>${devCell(r, i)}${dateCell(r)}<td class="gs w2" data-l="Load">${esc(WHAT_NAME[t.what])}</td><td class="num w2" data-l="Duration">${esc(fmtTime(t.secs))}</td>`
       + startCell(t.cpuStart, "CPU start\npoints") + endCell(t.cpuEnd, "CPU", t.secs) + startCell(t.gpuStart, "GPU start\nGFLOPS") + (t.gpuStopped ? `<td class="num" data-l="GPU end\n% of start"><span class="bad">stopped</span></td>` : endCell(t.gpuEnd, "GPU", t.secs)) + delCell(i) + `</tr>`; }).join("") + `</tbody>`;
   // Phones show cards without headings, so sorting gets its own menu there.
   const SORT_NAMES = { bench: Object.assign({ date: "Date", device: "Device" }, Object.fromEntries(BENCH_COLS.map(c => [c.key, c.l.split(/[\n,]/)[0]]))),
@@ -1238,13 +1254,36 @@ function renderResults(){
     const nb = next && next.querySelector("[data-del]"); if (nb) nb.focus(); else if ($("toast").classList.contains("on")) $("undoDel").focus(); });
   $("tab-results").querySelectorAll("[data-base]").forEach(b => b.onclick = () => { const key = b.closest("tr").querySelector("[data-del]").dataset.del; setBaseline(b.dataset.base); renderResults();
     const row = $("tab-results").querySelector(`[data-del="${key}"]`); const nb = row && row.closest("tr").querySelector("[data-base]"); if (nb) nb.focus(); });
+  $("tab-results").querySelectorAll("[data-ren]").forEach(b => b.onclick = () => startRename(b));
   $("tab-results").querySelectorAll("[data-sort]").forEach(b => b.onclick = () => { const [t, k] = b.dataset.sort.split(":"); setSort(t, k); });
+}
+/** Turn a result's name into a text box: Enter or clicking away saves, Escape cancels. The row is updated in place rather than
+    redrawn, so clicking another button while renaming still works. */
+let renaming = false, redrawAfterRename = false;
+function startRename(btn){
+  const first = allResults()[+btn.dataset.ren]; if (!first) return;
+  const key = resultKey(first), label = btn.parentNode.querySelector("b"), inp = document.createElement("input");
+  inp.type = "text"; inp.maxLength = 60; inp.value = first.device.name; inp.setAttribute("aria-label", "Device name");
+  renaming = true;
+  const finish = (save, focusBtn) => { if (!renaming) return; renaming = false;
+    const a = allResults(), r = a.find(x => resultKey(x) === key), name = inp.value.trim().slice(0, 60);   // found by key: a test finishing meanwhile moves it
+    if (save && r && r.device.name !== name) {
+      const wasBase = r.type === "benchmark" && baselineKey === baseKey(r); r.device.name = name; setResults(a);
+      const shown = name || "(unnamed)", bb = btn.parentNode.querySelector("[data-base]"); label.textContent = shown; btn.setAttribute("aria-label", "Rename " + shown);
+      if (wasBase) { setBaseline(baseKey(r)); showBaseNote(r); } else if (bb) bb.dataset.base = baseKey(r);
+    }
+    inp.replaceWith(label); btn.style.display = "";
+    if (redrawAfterRename) { redrawAfterRename = false; renderResults(); if (focusBtn) refocus(`[data-ren="${a.indexOf(r)}"]`); } else if (focusBtn) btn.focus(); };
+  inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); finish(true, true); } else if (e.key === "Escape") finish(false, true); };
+  inp.onblur = () => finish(true, false);
+  label.replaceWith(inp); btn.style.display = "none"; inp.focus(); inp.select();
 }
 /* Undo for a single deleted result: offered for 12 seconds at the bottom of the screen. */
 let undoItem = null, undoTimer = 0;
 function hideUndo(){ undoItem = null; clearTimeout(undoTimer); $("toast").classList.remove("on"); }
 function offerUndo(r, base){ if (!r) return; undoItem = { r, base }; $("toastMsg").textContent = `Deleted ${r.device.name || "(unnamed)"}.`; $("toast").classList.add("on"); clearTimeout(undoTimer); undoTimer = setTimeout(hideUndo, 12000); }
-const resultKey = r => r.type + "|" + r.date + "|" + JSON.stringify(r.device);
+/** Identifies a result wherever it is in the list. The name is left out, so a renamed result is still recognised when its file is imported again. */
+const resultKey = r => [r.type, r.date, r.device.os, r.device.browser, r.device.threads, r.device.gpu].join("|");
 $("undoDel").onclick = () => { if (!undoItem) return; const { r, base } = undoItem, a = allResults(), key = resultKey(r); if (!a.some(x => resultKey(x) === key)) a.push(r); /* it may have been imported again meanwhile */ a.sort((x, y) => y.date.localeCompare(x.date)); setResults(a); if (base) setBaseline(base); hideUndo(); renderResults(); renderScores();
   if ($("tab-results").classList.contains("active")) { const b = $("tab-results").querySelector(`[data-del="${allResults().findIndex(x => resultKey(x) === key)}"]`); if (b) b.focus(); } };
 let flashTimer = 0;
@@ -1297,7 +1336,7 @@ renderDevInfo(); renderScores(); showBattery();
 // Drop saved core-scan results from earlier test builds (feature removed).
 (() => { const a = store.get("results", null); if (a && a.some(r => r.type === "scan")) store.set("results", a.filter(r => r.type !== "scan")); try { localStorage.removeItem("ocgb_lastScan"); } catch(e) {} })();
 (async () => {
-  try { const a = navigator.gpu && await navigator.gpu.requestAdapter({powerPreference:"high-performance"}); gpuInfoText = a ? gpuName({info: a.info || {}}) : "WebGPU not available"; }
+  try { const a = navigator.gpu && await navigator.gpu.requestAdapter({powerPreference:"high-performance"}); gpuInfoText = a ? gpuName({info: a.info || {}}) + (isSoftGpu(a, a.info) ? " (software)" : "") : "WebGPU not available"; }
   catch(e) { gpuInfoText = "WebGPU not available"; }
   renderDevInfo();
 })();

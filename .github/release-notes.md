@@ -9,6 +9,7 @@
 - **Warning marks on saved results:** results are marked if the browser was in slow mode, the GPU test ran in software, the RAM test used a smaller block or slower method, or the tab was hidden.
 - **Scores mean something:** CPU scores show how they compare with the reference core, or every figure compares with your baseline if you've set one.
 - **Undo** after deleting a result.
+- **Rename** a saved result: click the pencil beside its name.
 - Benchmark tab: a list of browser settings that can change scores, with where to find each one.
 
 ### Improved
@@ -18,6 +19,7 @@
 - The "running on battery" warning also shows on the Benchmark tab.
 - Results: a star marks the best of each figure, so green now only means "better than the baseline".
 - New look: logo in the header, a colour each for CPU, RAM and GPU, a sun/moon theme button, a quieter Delete all button, and easier-to-read button and text colours.
+- The stress test also warns if the graphics load runs in software, shows that it's measuring at the start, and clears the previous run straight away. "This device" says when graphics run in software.
 - About: links first, with the technical details folded away.
 - The header is much smaller on phones, and no longer stays pinned on short (landscape) screens.
 - Menus, scroll bars and other browser-drawn parts now match the dark theme.
@@ -28,6 +30,7 @@
 ### Fixed
 - **Multi-core and RAM scores were too low.** Chrome keeps a stopped background thread running for about 2 seconds, so each test overlapped the next. Threads now stop fully before the next test starts. With this and the steadier scoring below, multi-core and RAM speeds came out about 30-60% higher in Quick mode and 10-15% higher in Standard on our test machine.
 - **Scores vary less between runs.** Tests are scored from many short readings, ignoring the slower half, so brief interruptions matter much less. Single-core is tried on two fresh threads, which helps on processors with performance and efficiency cores. The progress bar also uses less processor and graphics time.
+- RAM latency is more reliable: one stalled thread no longer affects the others' readings, and running short of memory partway keeps the figure already measured.
 - CPU + GPU stress tests on devices where the GPU can't start were labelled and saved as CPU + GPU. They're now shown and saved as CPU.
 - Stop did nothing, and the page could stay stuck, if the browser never finished starting the test's background threads.
 - Scores shown after pressing Stop disappeared when the page was reloaded.
