@@ -551,7 +551,7 @@ onmessage=e=>{
       for(let ph=0;ph<SLOT;ph++){
         for(let i=wins-1;i>0;i--){ const j=rnd(i+1),x=order[i]; order[i]=order[j]; order[j]=x; }
         for(let w=0;w<wins;w++){ const s0=order[w]*WIN, s1=Math.min(s0+WIN,lines), k0=k;
-          for(let i=s0;i<s1;i+=SLOT){ const h=Math.imul(i+1,2654435761)>>>0; perm[k++]=i+(((h>>>29)+ph*(((h>>>27)&3)*2+1))&7); }   // a different line of the 8 each time
+          for(let i=s0;i<s1;i+=SLOT){ const h=Math.imul(i+1,2654435761)>>>0; perm[k++]=i+(((h>>>29)+ph*(((h>>>28)&1)*2+3))&7); }   // a different line of the 8 each time, never next to the last one
           for(let i=k-1;i>k0;i--){ const j=k0+rnd(i-k0+1),x=perm[i]; perm[i]=perm[j]; perm[j]=x; } } }
       for(let i=0;i<lines;i++) a[perm[i]*LINE]=perm[(i+1)%lines]*LINE;
       perm=null; order=null;
@@ -615,6 +615,7 @@ async function benchRam(progBase, progSpan){
   // several at once (in case Windows put the lone thread on an efficiency core). The fastest thread counts.
   const latMulti = Math.min(4, Math.floor(n / 2));
   const steps = [["read","read speed",n],["write","write speed",n],["copy","copy speed",n],["lat","latency",1]];
+  // The second pass gets twice the memory in all, so that one thread's share (128 MB) can't fit in even a very large cache.
   if (latMulti >= 2) steps.push(["lat","latency, second pass",latMulti]);
   const res = { threads: n };
   let latRate = 0;
@@ -622,11 +623,11 @@ async function benchRam(progBase, progSpan){
     const [t, name, count] = steps[i];
     $("benchStatus").textContent = roundText + `RAM: ${name}` + (t === "lat" ? "…" : ` on ${n} thread${n>1?"s":""}…`);
     let r;
-    try { r = await runRamTest(count, t, t === "lat" ? sz.lat : sz.bw, L, p => setProg(progBase + progSpan*(i+p)/steps.length)); }
+    try { r = await runRamTest(count, t, t === "lat" && count === 1 ? sz.lat : sz.bw, L, p => setProg(progBase + progSpan*(i+p)/steps.length)); }
     catch(e) { if (e.alloc && t === "lat" && latRate > 0) continue; throw e; }   // not enough memory for the optional second pass: the first one stands
     if (t !== "lat") noteDip("RAM " + name, r.dip);
     const mb = Math.round(r.bytes / MB);
-    if (t === "lat") { latRate = Math.max(latRate, r.rate); res.latMB = Math.min(res.latMB || Infinity, mb); if (r.reduced) res.latReduced = true; }
+    if (t === "lat") { latRate = Math.max(latRate, r.rate); res.latMB = Math.min(res.latMB || Infinity, mb); if (r.bytes < sz.lat) res.latReduced = true; }
     else { res[t] = r.rate / 1e9; res.mb = Math.min(res.mb || Infinity, mb); if (r.reduced) res.reduced = true; if (r.slow) res.slowRead = true; }
     await waitMs(300);
   }
@@ -725,12 +726,12 @@ async function makeFmaKernel(g){
     if (r.ms > 60) { n = Math.max(16, Math.round(n * 30 / r.ms)); setIters(n); }
     return n;
   }
-  return { dispatch, tune, pump: (onDone, stop) => pump(submit, onDone, stop), destroy(){ out.destroy(); uni.destroy(); } };
+  return { dispatch, tune, pump: (onDone, stop, depth) => pump(submit, onDone, stop, depth), destroy(){ out.destroy(); uni.destroy(); } };
 }
 
 /** Keep two GPU batches queued so the GPU never waits for the page. onDone(work, time) per finished batch. */
-async function pump(submit, onDone, shouldStop){
-  const q = [submit(), submit()];
+async function pump(submit, onDone, shouldStop, depth = 2){
+  const q = Array.from({ length: depth }, submit);
   for (;;) {
     let r;
     try { r = await q.shift(); } catch(e) { q.forEach(p => p.catch(() => {})); throw e; }   // the other queued batch fails too; don't leave it unhandled
@@ -871,7 +872,8 @@ async function runBench(which){
   const saved = { type:"benchmark", len: $("benchLen").value, method: METHOD };
   const got = {}, failed = {};
   Object.keys(steadiness).forEach(k => delete steadiness[k]);
-  const unevenTests = () => [...new Set(Object.values(steadiness).filter(x => median(x.dips) > 0.1).map(x => x.name))];
+  const kept = n => saved[n.startsWith("RAM") ? "ram" : n.startsWith("GPU") ? "gpu" : n.includes("single") ? "single" : "multi"];
+  const unevenTests = () => [...new Set(Object.values(steadiness).filter(x => kept(x.name) && median(x.dips) > 0.1).map(x => x.name))];
   const keep = () => { if (unevenTests().length) saved.uneven = true; if (hiddenDuringRun) saved.hidden = true; if (slowJs && (saved.single || saved.multi)) saved.slow = true; const any = !!(saved.single || saved.multi || saved.ram || saved.gpu); if (any) saveResult(saved); return any; };
   try {
     for (let q=0;q<rounds;q++) for (let i=0;i<plan.length;i++){
@@ -944,7 +946,9 @@ function drawStress(){
   const ctx = setupCanvas(c); const W = c.clientWidth, H = c.clientHeight, padL = 76, padB = 24, padT = 10;
   // Zoom in on 50-120% while nothing has dropped below 50%, so throttling is easy to see; the page says so under the graph.
   const low = stress ? Math.min(...[stress.cpu, stress.gpu].map(a => { const b = baseline(a); return b ? a.slice(2).reduce((m, v) => Math.min(m, v/b), 1) : 1; })) : 1;
-  const maxP = 1.2, zoom = !!stress && low >= 0.5, minP = zoom ? 0.5 : 0, step = zoom ? 0.1 : 0.2;
+  // Normally the top is 120%. It goes higher if something ran well above its starting speed (common when CPU and GPU share a power limit).
+  const high = stress ? Math.min(5, Math.max(...[stress.cpu, stress.gpu].map(a => { const b = baseline(a); return b ? a.slice(2).reduce((m, v) => Math.max(m, v/b), 1) : 1; }))) : 1;
+  const tall = high > 1.25, zoom = !!stress && !tall && low >= 0.5, minP = zoom ? 0.5 : 0, step = zoom ? 0.1 : high > 2.6 ? 0.5 : 0.2, maxP = tall ? Math.ceil(high/step - 0.01) * step : 1.2;
   $("chartScale").textContent = zoom ? "The scale starts at 50%, so drops look bigger than they are." : "";
   ctx.strokeStyle = css("--line"); ctx.fillStyle = css("--muted"); ctx.font = "11px system-ui"; ctx.textAlign = "left";
   for (let i=0; i<=Math.round((maxP-minP)/step); i++){
@@ -967,7 +971,9 @@ function stressSummary(final){
   let h = box("Elapsed", fmtTime(stress.elapsed || 0), stress.dur ? "of " + fmtTime(stress.dur) : "until stopped");
   const notes = [];
   const longEnough = Math.round(stress.elapsed || 0) >= 45;   // same rule as the Results table (saved seconds)
+  const ends = { CPU: endPct(stress.cpu), GPU: stress.gpuErr ? null : endPct(stress.gpu) }, rose = n => ends[n] != null && Math.round(ends[n]) > 110;
   const evalArr = (arr, name) => {
+    const other = name === "CPU" ? "GPU" : "CPU";
     if (name === "GPU" && stress.gpuErr) { if (arr.length) h += box("GPU", "–", "stopped (see above)"); return; }   // a crash, not throttling
     const b = baseline(arr), pct = endPct(arr);
     if (pct == null) { if (!final && (stress.what === "both" || stress.what === name.toLowerCase())) h += box(name + " now", "…", "measuring, ready after 10 s"); return; }
@@ -975,7 +981,9 @@ function stressSummary(final){
     h += box(name + (final ? " at end" : " now"), Math.round(pct) + "%", "lowest " + Math.round(minV) + "% of start");
     const pr = Math.round(pct);   // judge the rounded figure that is shown and saved
     if (final && longEnough) {
-      if (pr < 85) notes.push(["", `${name} speed dropped to ${Math.round(pct)}% of where it started. That is a clear sign of throttling (heat or power limits).`]);
+      if (pr < 93 && rose(other)) notes.push(["", `${name} speed dropped to ${pr}% of where it started, while the ${other} sped up to ${Math.round(ends[other])}%. On many laptops, phones and tablets the two share one power limit, so the device probably moved power from the ${name} to the ${other}. To test the ${name}'s cooling, run it on its own.`]);
+      else if (rose(name)) notes.push(["good", `${name} sped up to ${pr}% of its starting speed, so it didn't throttle.` + (ends[other] != null && !rose(other) ? ` It was probably held back at the start while the ${other} took most of the power.` : " Something held it back at the start.")]);
+      else if (pr < 85) notes.push(["", `${name} speed dropped to ${Math.round(pct)}% of where it started. That is a clear sign of throttling (heat or power limits).`]);
       else if (pr < 93) notes.push(["", `${name} speed dropped slightly, to ${Math.round(pct)}% of the start. Mild throttling, which is normal for thin laptops and phones.`]);
       else notes.push(["good", `${name} held ${Math.round(pct)}% of its starting speed. No significant throttling.`]);
     }
@@ -1025,12 +1033,14 @@ async function runStress(){
     if (useCpu && useGpu && !kernel) stress.what = "cpu";   // the GPU never started, so this is a CPU-only test
     if (useGpu && !kernel) $("stressStatus").textContent = "GPU unavailable; running the CPU part only…";
     if (useCpu) meter = await startWorkers(threadCount(), "mix");
-    if (kernel) gpuDone = kernel.pump((w, t) => { gpuWork += w; gpuLastT = t; }, () => gpuStop)
+    if (kernel) gpuDone = kernel.pump((w, t) => { gpuWork += w; gpuLastT = t; }, () => gpuStop, meter ? 4 : 2)   // with every CPU thread busy the page can be slow to queue more GPU work, so keep more waiting
       .catch(e => { stress.gpuErr = "GPU load stopped: " + (gpuError || e.message); });
     const start = performance.now();
     let prevSnap = meter && meter.snap(), prevGpuT = start;
+    let due = start;
     while (!stopFlag) {
-      await sleep(1000);
+      due = Math.max(due + 1000, performance.now() + 200);   // keep to whole seconds, so a 5:00 test doesn't drift to 5:01
+      await sleep(due - performance.now());
       const now = performance.now();
       const cpuErr = meter && meter.error(); if (cpuErr) throw new Error("CPU load stopped: " + cpuErr.message);
       if (meter) { const snap = meter.snap(); stress.cpu.push(rateBetween(prevSnap, snap) * SCALE.mix); prevSnap = snap; }
@@ -1230,7 +1240,7 @@ function renderResults(){
   const u = t => `<br><span class="u">${t}</span>`;
   $("resTable").innerHTML = `<thead><tr>${th("bench","device","Device","stick",' rowspan="2"')}${th("bench","date","Date","",' rowspan="2"')}<th scope="colgroup" colspan="2" class="grp gs c-cpu"><b>Processor</b> <span class="u">(points)</span></th><th scope="colgroup" colspan="4" class="grp gs c-ram"><b>Memory</b></th><th scope="colgroup" colspan="2" class="grp gs c-gpu"><b>Graphics</b></th><th rowspan="2"></th></tr>
     <tr>${th("bench","single","Single","num gs")}${th("bench","multi","Multi","num")}${th("bench","read","Read"+u("GB/s"),"num gs")}${th("bench","write","Write"+u("GB/s"),"num")}${th("bench","copy","Copy"+u("GB/s"),"num")}${th("bench","latency","Latency"+u("ns"),"num")}${th("bench","gflops","Compute"+u("GFLOPS"),"num gs")}${th("bench","gbps","Copy"+u("GB/s"),"num")}</tr></thead><tbody>`
-    + bench.map(([r,i]) => `<tr${r === base ? ' class="base"' : ""}>${devCell(r, i, r === base, true)}${dateCell(r)}` + cols.map(c => { const x = c.get(r), cls = "num" + (c.gs ? " gs" : "") + (c.w2 ? " w2" : ""), lab = ` data-l="${esc(c.l)}"`;
+    + bench.map(([r,i]) => `<tr data-key="${esc(resultKey(r))}"${r === base ? ' class="base"' : ""}>${devCell(r, i, r === base, true)}${dateCell(r)}` + cols.map(c => { const x = c.get(r), cls = "num" + (c.gs ? " gs" : "") + (c.w2 ? " w2" : ""), lab = ` data-l="${esc(c.l)}"`;
         if (typeof x !== "number") return `<td class="${cls} muted none"${lab}>–</td>`;
         const sub = c.sub ? c.sub(r) : "";
         return `<td class="${cls}${c.best != null && fmt(x, c.d) === c.best ? " best" : ""}"${lab}><span class="val">${esc(fmt(x, c.d))}</span>${sub ? `<br><span class="small muted">${esc(sub)}</span>` : ""}${rel(c, r, x)}</td>`; }).join("")
@@ -1242,7 +1252,7 @@ function renderResults(){
   const startCell = (x, lab) => `<td class="num gs${x == null ? " muted none" : ""}" data-l="${lab}">${x == null ? "–" : esc(NUM_FMT[0].format(x))}</td>`;
   $("resStress").innerHTML = `<thead><tr>${th("stress","device","Device","stick",' rowspan="2"')}${th("stress","date","Date","",' rowspan="2"')}${th("stress","load","Load","gs",' rowspan="2"')}${th("stress","secs","Duration","num",' rowspan="2"')}<th scope="colgroup" colspan="2" class="grp gs c-cpu"><b>CPU</b></th><th scope="colgroup" colspan="2" class="grp gs c-gpu"><b>GPU</b></th><th rowspan="2"></th></tr>
     <tr>${th("stress","cpuStart","Start"+u("points"),"num gs")}${th("stress","cpuEnd","End","num")}${th("stress","gpuStart","Start"+u("GFLOPS"),"num gs")}${th("stress","gpuEnd","End","num")}</tr></thead><tbody>`
-    + str.map(([r,i]) => { const t = r.stress; return `<tr>${devCell(r, i)}${dateCell(r)}<td class="gs w2" data-l="Load">${esc(WHAT_NAME[t.what])}</td><td class="num w2" data-l="Duration">${esc(fmtTime(t.secs))}</td>`
+    + str.map(([r,i]) => { const t = r.stress; return `<tr data-key="${esc(resultKey(r))}">${devCell(r, i)}${dateCell(r)}<td class="gs w2" data-l="Load">${esc(WHAT_NAME[t.what])}</td><td class="num w2" data-l="Duration">${esc(fmtTime(t.secs))}</td>`
       + startCell(t.cpuStart, "CPU start\npoints") + endCell(t.cpuEnd, "CPU", t.secs) + startCell(t.gpuStart, "GPU start\nGFLOPS") + (t.gpuStopped ? `<td class="num" data-l="GPU end\n% of start"><span class="bad">stopped</span></td>` : endCell(t.gpuEnd, "GPU", t.secs)) + delCell(i) + `</tr>`; }).join("") + `</tbody>`;
   // Phones show cards without headings, so sorting gets its own menu there.
   const SORT_NAMES = { bench: Object.assign({ date: "Date", device: "Device" }, Object.fromEntries(BENCH_COLS.map(c => [c.key, c.l.split(/[\n,]/)[0]]))),
@@ -1267,7 +1277,13 @@ function renderResults(){
 let renaming = false, redrawAfterRename = false, finishRename = null;
 // Pressing a button while renaming: keep the row still until the click has landed (closing the box would move the button), then save the name first.
 $("tab-results").addEventListener("mousedown", e => { if (renaming && e.target.closest("button")) e.preventDefault(); }, true);
-$("tab-results").addEventListener("click", e => { if (renaming && e.target.closest("button")) finishRename(true, false); }, true);
+$("tab-results").addEventListener("click", e => { const b = renaming && e.target.closest("button"); if (!b) return;
+  const row = b.closest("tr[data-key]"), key = row && row.dataset.key, attr = ["data-del", "data-ren", "data-base", "data-sort", "data-sortrev"].find(x => b.hasAttribute(x)), val = attr && b.getAttribute(attr);
+  finishRename(true, false);
+  if (b.isConnected) return;
+  // Saving the name redrew the tables (sorted by device, or a test finished meanwhile): press the new copy of the same button instead.
+  e.stopPropagation(); const tab = $("tab-results"), tr = key && [...tab.querySelectorAll("tr[data-key]")].find(x => x.dataset.key === key);
+  const again = key ? tr && tr.querySelector(`[${attr}]`) : attr && tab.querySelector(`[${attr}="${val}"]`); if (again) again.click(); }, true);
 function startRename(btn){
   const first = allResults()[+btn.dataset.ren]; if (!first) return;
   const key = resultKey(first), label = btn.parentNode.querySelector("b"), inp = document.createElement("input");

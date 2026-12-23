@@ -1,6 +1,6 @@
 ## Next release (not released yet; merge into the new version's notes and remove this heading and the 1.2.0 notes when releasing)
 
-**Please run your benchmarks again.** Earlier versions could score too low, and older saved results are now marked "older scoring" (see the first item under Fixed).
+**Please run your benchmarks again.** Earlier versions could score too low, and older saved results are now marked "older scoring" (see Fixed below).
 
 ### New
 - **Precise mode (about 4 minutes):** runs every test three times and keeps the middle result, for the most repeatable figures.
@@ -20,6 +20,7 @@
 - Results: a star marks the best of each figure, so green now only means "better than the baseline".
 - New look: logo in the header, a colour each for CPU, RAM and GPU, a sun/moon theme button, a quieter Delete all button, and easier-to-read button and text colours.
 - The stress test also warns if the graphics load runs in software, shows that it's measuring at the start, and clears the previous run straight away. "This device" says when graphics run in software.
+- Stress test: when the CPU slows down because the device gives its power to the GPU (common on laptops), or the other way round, the page now explains that instead of calling it throttling. The graph also fits speeds well above the start, and timed tests end on time.
 - About: links first, with the technical details folded away.
 - The header is much smaller on phones, and no longer stays pinned on short (landscape) screens.
 - Menus, scroll bars and other browser-drawn parts now match the dark theme.
@@ -42,7 +43,7 @@
 - The stress graph's time label could fall behind the real elapsed time.
 - Online version: updating to a new release now keeps both the main address and `index.html` in sync in the offline cache.
 
-The test workloads and the score scale are unchanged; only the measuring is more accurate.
+The CPU, RAM speed and GPU workloads and the score scale are unchanged; only the measuring is more accurate.
 
 ---
 

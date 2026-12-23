@@ -380,12 +380,32 @@ try {
     const other = await rp.evaluate(() => allResults().map(r => r.device.name).join() === "P2"); await rp.click("#undoDel");
     await rp.click('[data-sort="bench:device"]'); await rp.click('#resTable [data-ren="1"]'); await rp.keyboard.type("Zed"); await rp.keyboard.press("Enter");
     const order = await rp.evaluate(() => [...document.querySelectorAll("#resTable tbody b")].map(b => b.textContent).join() + "|" + document.activeElement.dataset.ren);
+    // Saving the name can redraw the table (sorted by device, or a test finished meanwhile); the click must still reach the right row.
+    const rerr = []; rp.on("pageerror", e => rerr.push(String(e))); const names = () => rp.evaluate(() => allResults().map(r => r.device.name).join());
+    const reset = sort => rp.evaluate(sort => { const mk = (n, d) => ({ type: "benchmark", method: 3, date: d, device: { name: n, os: "b", browser: "c" }, single: { score: 900 } });
+      hideUndo(); setBaseline(""); resSort.bench = { key: sort, dir: sort === "device" ? 1 : -1 }; setResults([mk("Work laptop", "2026-03-02T00:00:00.000Z"), mk("PC", "2026-03-01T00:00:00.000Z")]); renderResults(); }, sort);
+    const redraw = [];
+    await reset("device"); await rp.click('#resTable [data-ren="1"]'); await rp.keyboard.type("Zed"); await rp.click('#resTable [data-del="0"]'); redraw.push(await names() === "Zed");
+    await reset("device"); await rp.click('#resTable [data-ren="1"]'); await rp.keyboard.type("Zed"); await rp.click('#resTable [data-ren="0"]'); redraw.push(await rp.evaluate(() => renaming && document.activeElement.value === "Work laptop")); await rp.keyboard.press("Escape");
+    await reset("date"); await rp.click('#resTable [data-ren="0"]'); await rp.evaluate(() => saveResult({ type: "benchmark", method: 3, single: { score: 1234 } })); await rp.click('#resTable tbody tr:nth-child(2) [data-del]'); redraw.push(await names() === ",Work laptop");
+    check(redraw.every(Boolean) && rerr.length === 0, "a click still reaches the right row when saving a name redraws the table" + (rerr.length ? ": " + rerr.join(" | ") : redraw.every(Boolean) ? "" : ": " + redraw));
     check(same && other && order === "Work laptop,Zed|1", "clicks land while renaming, and the list stays sorted by device" + (same && other ? "" : " " + [same, other, order])); await rp.close(); }
   // The latency chain visits every line exactly once, taking only one line per 512 bytes on each visit to an area (or prefetching makes it read low).
   check(await page.evaluate(() => { const src = RAM_WORKER_SRC, a = src.indexOf("const WIN=32768"), z = src.indexOf("for(let i=0;i<lines;i++) a[perm"); const perm = new Function("lines", "noMem", "d", src.slice(a, z) + " return perm;")(98304);
     const seen = new Uint8Array(98304); let clash = 0; perm.forEach(x => seen[x]++);
     for (let k = 0; k < perm.length; k += 4096) clash += 4096 - new Set([...perm.subarray(k, k + 4096)].map(x => x >> 3)).size;   // one visit to one 2 MB area
     return seen.every(x => x === 1) && clash === 0; }), "latency test visits every line once, and only one line per 512 bytes on each visit to an area");
+  // CPU and GPU sharing a power limit (seen on a Core Ultra X7 358H): the graph fits the faster GPU, and the verdict explains the shift.
+  check(await page.evaluate(() => { document.querySelector("button[data-tab=stress]").click(); stress = { cpu: Array(20).fill(100).concat(Array(40).fill(74)), gpu: Array(20).fill(50).concat(Array(40).fill(102)), elapsed: 60, dur: 60, what: "both" };
+    const ys = [], lt = CanvasRenderingContext2D.prototype.lineTo, ft = CanvasRenderingContext2D.prototype.fillText, labels = []; CanvasRenderingContext2D.prototype.lineTo = function(x, y){ ys.push(y); return lt.call(this, x, y); }; CanvasRenderingContext2D.prototype.fillText = function(t, ...a){ labels.push(t); return ft.call(this, t, ...a); };
+    try { drawStress(); } finally { CanvasRenderingContext2D.prototype.lineTo = lt; CanvasRenderingContext2D.prototype.fillText = ft; }
+    const t = stressSummary(true).map(n => n[1]).join(" "); return labels.includes("220%") && labels.includes("100% start") && Math.min(...ys) > 5 && /moved power from the CPU to the GPU/.test(t) && /GPU sped up to 204%/.test(t) && !/held 204%/.test(t) && !/clear sign/.test(t); }),
+    "stress test explains power moving from CPU to GPU, and the graph fits speeds above 120%");
+  // A test that failed doesn't mark the rest of the result as unsteady.
+  check(await page.evaluate(async () => { const o = [benchCpu, benchRam, benchGpu], was = allResults(), ls = lastScores; setResults([]);
+    try { benchCpu = async () => ({ int: 1, float: 1, mem: 1, score: 1, threads: 1 }); benchGpu = async () => ({ gflops: 5, gbps: 5, name: "" }); benchRam = async () => { noteDip("RAM read speed", 0.3); throw new Error("test"); };
+      $("benchLen").value = "quick"; await runBench("all"); return allResults()[0].uneven === undefined && !/wasn't steady/.test($("benchNotes").textContent); }
+    finally { [benchCpu, benchRam, benchGpu] = o; setResults(was); lastScores = ls; renderScores(); } }), "a failed test doesn't mark the rest of the result as unsteady");
   // Software graphics is noted on the stress test and the device info; boxes hold their place until there's a figure.
   check(await page.evaluate(() => { stress = { cpu: [1,1], gpu: [1,1], elapsed: 2, dur: 60, what: "both" }; stressSummary(false); const live = $("stressGrid").textContent.match(/measuring/g).length === 2;
     stress = { cpu: [], gpu: Array(60).fill(5), elapsed: 60, dur: 60, what: "gpu", gpuSoft: true }; const notes = stressSummary(true).some(n => /ran in software/.test(n[1]));
