@@ -71,7 +71,7 @@ td.num{font-variant-numeric:tabular-nums}
 .sortbar,.res .sep{display:none}
 .res td.dev{white-space:normal;min-width:140px}
 .res th{vertical-align:bottom}
-.res .u{font-weight:400;text-transform:none;opacity:.8}
+.res .u{font-weight:400;text-transform:none}
 .res td .ok{color:var(--good)}.res td .warn{color:var(--warn)}.res td .bad{color:var(--bad)}
 h3.resh{font-size:14px;margin:18px 0 6px}
 .res th.sort button{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit;text-align:inherit;cursor:pointer}
@@ -101,7 +101,7 @@ details.about{font-size:15px}details.about>summary{font-weight:650}
 .sortbar{display:flex;gap:8px;align-items:center;margin:8px 0 10px}
 .sg .grid{grid-template-columns:1fr 1fr}.sg .wide{grid-column:1/-1}}
 /* Phones: a compact header, since it stays pinned to the top; short (landscape) screens don't pin it at all. */
-@media (max-width:600px){header{padding:8px 12px;gap:6px 10px}header .sub{display:none}nav{margin-left:0;gap:3px}nav button{padding:7px 8px;font-size:13px}#themeBtn{position:absolute;top:3px;right:8px}header h1 svg{width:24px;height:24px}.card{padding:15px}main{padding:12px}}
+@media (max-width:600px){header{padding:8px 12px;gap:6px 10px}header .sub{display:none}nav{margin-left:0;gap:3px;width:100%}nav button{padding:7px 8px;font-size:13px}#themeBtn{position:absolute;top:3px;right:8px}header h1 svg{width:24px;height:24px}.card{padding:15px}main{padding:12px}}
 @media (max-width:350px){nav button{padding:7px 5px}}
 @media (max-height:480px){header{position:relative}}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:8px}
@@ -217,10 +217,10 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
     <div id="resBenchWrap"><h3 class="resh">Benchmarks</h3>
       <p class="small muted" style="margin:0 0 6px">★ marks the best of each figure. Higher is better, except latency, where lower is better.</p>
       <p class="small muted" id="baseNote" style="margin:0 0 6px"></p>
-      <div class="sortbar" id="sortBench"></div><div style="overflow-x:auto"><table class="res" id="resTable"></table></div></div>
+      <div class="sortbar" id="sortBench"></div><div style="overflow-x:auto" tabindex="0" role="region" aria-label="Saved benchmark results"><table class="res" id="resTable"></table></div></div>
     <div id="resStressWrap"><h3 class="resh">Stress tests</h3>
       <p class="small muted" style="margin:0 0 6px">"End" is the speed at the end of the test as a share of the starting speed: green held up (93% or more), amber is mild throttling, red is clear throttling (below 85%). Runs under 45 seconds are too short to judge, so they stay grey.</p>
-      <div class="sortbar" id="sortStress"></div><div style="overflow-x:auto"><table class="res" id="resStress"></table></div></div>
+      <div class="sortbar" id="sortStress"></div><div style="overflow-x:auto" tabindex="0" role="region" aria-label="Saved stress test results"><table class="res" id="resStress"></table></div></div>
   </div>
 </section>
 
@@ -300,6 +300,7 @@ let busy = null;          // "bench" | "stress"
 let hiddenDuringRun = false;
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && busy) requestWakeLock();   // the browser drops the screen-awake lock when a tab is hidden
+  if (!document.hidden && !busy && slowJs == null) setTimeout(() => { if (!busy && !document.hidden) checkSlowJs(); }, 200);
   if (document.hidden && busy) {
     hiddenDuringRun = true;
     $("hiddenWarn").style.display = "block";
@@ -432,6 +433,7 @@ async function startWorkers(count, test, opts = {}){
   }))).finally(() => { settled = true; });
   // Stop must work, and a thread that never starts must not hang the page, while threads are still loading.
   const guard = (async () => { const t = performance.now(); while (!settled) { if (stopFlag) throw new Error("stopped"); if (performance.now() - t > (opts.readyMs || 30000)) throw new Error("a background thread didn't start in time"); await sleep(50); } })();
+  allReady.catch(() => {}); guard.catch(() => {});
   await Promise.race([allReady, guard]); await allReady;
   ws.forEach(w => w.postMessage(Object.assign({test}, opts.msg)));
   const toError = f => { const e = new Error(f.msg); if (f.alloc) e.alloc = true; return e; };
@@ -618,7 +620,7 @@ async function benchRam(progBase, progSpan){
     const mb = Math.round(r.bytes / MB);
     if (t === "lat") { latRate = Math.max(latRate, r.rate); res.latMB = Math.min(res.latMB || Infinity, mb); if (r.reduced) res.latReduced = true; }
     else { res[t] = r.rate / 1e9; res.mb = Math.min(res.mb || Infinity, mb); if (r.reduced) res.reduced = true; if (r.slow) res.slowRead = true; }
-    await sleep(300);
+    await waitMs(300);
   }
   res.latency = latRate > 0 ? 1e9 / latRate : null;
   if (!res.read || !res.write || !res.copy || !res.latency) throw new Error("the RAM test gave no reading");
@@ -638,7 +640,7 @@ async function initGpu(){
     const info = adapter.info || {};
     const mine = { adapter, device, info };
     gpu = mine; gpuError = "";
-    device.lost.then(i => { if (gpu === mine) gpu = null; gpuError = "The GPU was reset by the system" + (i && i.message ? " (" + i.message + ")" : "") + ". Run the test again to restart it."; });
+    device.lost.then(i => { if (gpu === mine) { gpu = null; gpuError = "The GPU was reset by the system" + (i && i.message ? " (" + i.message + ")" : "") + ". Run the test again to restart it."; } });
     return gpu;
   } catch(e) { gpuError = "Could not start WebGPU: " + e.message; return null; }
 }
@@ -796,8 +798,8 @@ let lastProg = 0;
 /** Move the progress bar (0-1), at most 4 times a second: redrawing it takes processor and graphics time away from the test. */
 function setProg(x){ const t = performance.now(); if (t - lastProg < 250) return; lastProg = t; $("benchProg").style.width = (100*(progFrom + progPart*x)) + "%"; }
 let roundText = "", progFrom = 0, progPart = 1;   // with several rounds, which part of the bar the current round fills
-const steadiness = {};   // test name -> how unsteady each round was
-const noteDip = (name, dip) => { (steadiness[name] = steadiness[name] || []).push(dip || 0); };
+const steadiness = {};   // key -> { name, dips: how unsteady each round was }
+const noteDip = (name, dip, sub = "") => { const k = name + "\0" + sub; (steadiness[k] = steadiness[k] || { name, dips: [] }).dips.push(dip || 0); };
 let runLens = null;   // fixed at the start of each run so every stage uses the same length
 function benchLens(){ return runLens || ($("benchLen").value === "quick" ? {warm:700, meas:2500, gpu:3000, rounds:1} : {warm:1200, meas:5000, gpu:6000, rounds: $("benchLen").value === "precise" ? 3 : 1}); }
 const METHOD = 2;   // how benchmarks are measured; 2 = threads fully stopped between tests, scored from the faster readings
@@ -826,8 +828,8 @@ async function benchCpu(kind, progBase, progSpan){
     for (let k=0; k<tries; k++) { const info = {};
       const r = await runCpu(n, t, tries > 1 ? L.warm*0.7 : L.warm, L.meas/tries, p => setProg(progBase + progSpan*(i+(k+p)/tries)/tests.length), { info });
       if (r > top) { top = r; dip = info.dip; }
-      await sleep(200); }
-    res[t] = top * SCALE[t]; noteDip(`CPU ${kind}-core`, dip);
+      await waitMs(200); }
+    res[t] = top * SCALE[t]; noteDip(`CPU ${kind}-core`, dip, t);
   }
   res.score = geomean(tests.map(t => res[t]));
   return res;
@@ -853,7 +855,7 @@ async function benchGpu(progBase, progSpan){
 }
 
 async function runBench(which){
-  setBusy("bench"); stopFlag = false; $("benchNotes").innerHTML = "";
+  setBusy("bench"); stopFlag = false; lastProg = 0; $("benchNotes").innerHTML = "";
   runLens = null; runLens = benchLens(); checkSlowJs();
   const plan = which === "all" ? ["single","multi","ram","gpu"] : [which];
   const span = 1/plan.length, rounds = runLens.rounds;
@@ -895,7 +897,7 @@ async function runBench(which){
   if (ram && ram.slowRead) notes.push(["info", ramWasmOk ? "The browser wouldn't give the fast read routine enough memory on some threads, so they used a slower method and RAM read speed may be understated." : "This browser doesn't support the fast read routine (WebAssembly SIMD), so RAM read speed may be understated."]);
   if (saved.slow) notes.unshift(["bad", "JavaScript optimisation seems to be off in this browser, so the CPU scores are far too low. The saved result is marked \"slow browser\". See the settings list above."]);
   if (saved.gpu && saved.gpu.soft) notes.push(["bad", "The GPU test ran in software on the processor, not on a graphics chip, so it's far too low. Turn on graphics acceleration in the browser's settings. The saved result is marked \"software graphics\"."]);
-  const uneven = Object.entries(steadiness).filter(([, v]) => median(v) > 0.1).map(([k]) => k);
+  const uneven = [...new Set(Object.values(steadiness).filter(x => median(x.dips) > 0.1).map(x => x.name))];
   if (uneven.length && Object.keys(got).length) { notes.push(["info", `The speed wasn't steady during: ${uneven.join(", ")}. Something else may be using the device, or it's slowing down from heat. Close other apps, let it cool for a minute and run it again.`]); }
   const tn = threadNote(saved, reportedThreads); if (tn) notes.push(["info", tn]);
   $("benchNotes").innerHTML = notes.map(([c,t]) => `<div class="note ${c}">${esc(t)}</div>`).join("");
@@ -957,8 +959,8 @@ function stressSummary(final){
   const notes = [];
   const longEnough = Math.round(stress.elapsed || 0) >= 45;   // same rule as the Results table (saved seconds)
   const evalArr = (arr, name) => {
+    if (name === "GPU" && stress.gpuErr) { if (arr.length) h += box("GPU", "–", "stopped (see above)"); return; }   // a crash, not throttling
     const b = baseline(arr), pct = endPct(arr); if (pct == null) return;
-    if (name === "GPU" && stress.gpuErr) { h += box("GPU", "–", "stopped (see above)"); return; }   // a crash, not throttling
     const minV = Math.min(...arr.slice(2)) / b * 100;
     h += box(name + (final ? " at end" : " now"), Math.round(pct) + "%", "lowest " + Math.round(minV) + "% of start");
     const pr = Math.round(pct);   // judge the rounded figure that is shown and saved
@@ -973,6 +975,7 @@ function stressSummary(final){
   if (final && ran > 0 && !longEnough) notes.push(["info", "Run for at least a minute to judge throttling."]);
   if (stress.gpuErr) notes.push(["bad", stress.gpuErr]);
   if (stress.hidden) notes.push(["bad", "The tab was hidden during the test, so drops in the graph may be caused by the browser, not the device."]);
+  if (final && slowJs && stress.what !== "gpu" && stress.cpu.length) notes.push(["bad", "JavaScript optimisation seems to be off in this browser, so CPU speeds are far too low. The saved result is marked \"slow browser\". See the settings list on the Benchmark tab."]);
   $("stressGrid").innerHTML = h;
   $("stressNotes").innerHTML = notes.map(([c,t]) => `<div class="note ${c}">${esc(t)}</div>`).join("");
   return notes;
@@ -1041,6 +1044,7 @@ async function runStress(){
   } catch(e) {
     $("stressStatus").textContent = e.message === "stopped" ? "Stopped." : "Error: " + e.message;
   }
+  if (hiddenDuringRun) stress.hidden = true;
   gpuStop = true; await killWorkers();
   if (gpuDone) await Promise.race([gpuDone, sleep(5000)]);   // never let a stuck GPU keep the page busy
   if (kernel) try { kernel.destroy(); } catch(e) {}
@@ -1183,7 +1187,7 @@ function renderResults(){
   $("resStressWrap").style.display = str.length ? "" : "none";
   // A sortable heading: a button inside the cell, with an arrow on the column the table is sorted by.
   const th = (table, key, label, cls = "", attrs = "") => { const st = resSort[table], on = st.key === key, [title, unit] = label.split("<br>");
-    return `<th class="sort${on ? " on" : ""}${cls ? " " + cls : ""}"${attrs}${on ? ` aria-sort="${st.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${table}:${key}" title="Sort by this column">${title}${on ? `<span class="arr">${st.dir < 0 ? "▼" : "▲"}</span>` : ""}${unit ? "<br>" + unit : ""}</button></th>`; };
+    return `<th scope="col" class="sort${on ? " on" : ""}${cls ? " " + cls : ""}"${attrs}${on ? ` aria-sort="${st.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${table}:${key}" title="Sort by this column">${title}${on ? `<span class="arr" aria-hidden="true">${st.dir < 0 ? "▼" : "▲"}</span>` : ""}${unit ? "<br>" + unit : ""}</button></th>`; };
   const dateCell = r => { const d = new Date(r.date); return `<td class="small date">${esc(DATE_FMT.format(d))}<span class="sep"> · </span><br><span class="muted">${esc(TIME_FMT.format(d))}${LEN_NAME[r.len] ? " · " + LEN_NAME[r.len] : ""}</span></td>`; };
   const devCell = (r, isBase, baseBtn) => `<td class="small dev stick"><span class="devhead"><b>${esc(r.device.name || "(unnamed)")}</b>${baseBtn
       ? `<button type="button" class="basebtn${isBase ? " on" : ""}" data-base="${esc(isBase ? "" : baseKey(r))}" aria-pressed="${isBase}" title="${isBase ? "Stop comparing" : "Compare every other result with this one"}">${isBase ? "Baseline" : "Set baseline"}</button>` : ""}</span><br><span class="muted">${esc([r.device.os, r.device.browser, r.device.threads ? r.device.threads + " thr" : ""].filter(Boolean).join(" · "))}${r.device.gpu ? "<br>" + esc(r.device.gpu) : ""}</span>${flags(r).length ? "<br>" + flags(r).map(([t, why]) => `<span class="flag" title="${esc(why)}">${esc(t)}</span>`).join("") : ""}</td>`;
@@ -1192,7 +1196,7 @@ function renderResults(){
   const cols = BENCH_COLS.map(c => Object.assign({}, c));
   // Baseline: one saved benchmark that every other row is compared with, picked by its date and device name.
   const baseKey = r => r.date + "|" + (r.device.name || "");
-  const base = baselineResult() && (bench.find(([r]) => baseKey(r) === baselineKey) || [null])[0];
+  const base = baselineKey ? (bench.find(([r]) => baseKey(r) === baselineKey) || [null])[0] : null;
   if (!base && baselineKey) setBaseline("");   // its result was deleted: forget it, so a later import doesn't bring it back as baseline
   $("baseNote").textContent = base
     ? `Comparing with ${base.device.name || "(unnamed)"} (100%). Above 100% is better, including latency, where it means lower (quicker). Click Baseline again to stop comparing.`
@@ -1203,7 +1207,7 @@ function renderResults(){
   cols.forEach(c => { const v = bench.map(([r]) => c.get(r)).filter(x => typeof x === "number");
     c.best = v.length >= 2 ? fmt(c.low ? Math.min(...v) : Math.max(...v), c.d) : null; });   // compared as shown, so equal-looking figures both count
   const u = t => `<br><span class="u">${t}</span>`;
-  $("resTable").innerHTML = `<thead><tr>${th("bench","device","Device","stick",' rowspan="2"')}${th("bench","date","Date","",' rowspan="2"')}<th colspan="2" class="grp gs c-cpu"><b>Processor</b> <span class="u">(points)</span></th><th colspan="4" class="grp gs c-ram"><b>Memory</b></th><th colspan="2" class="grp gs c-gpu"><b>Graphics</b></th><th rowspan="2"></th></tr>
+  $("resTable").innerHTML = `<thead><tr>${th("bench","device","Device","stick",' rowspan="2"')}${th("bench","date","Date","",' rowspan="2"')}<th scope="colgroup" colspan="2" class="grp gs c-cpu"><b>Processor</b> <span class="u">(points)</span></th><th scope="colgroup" colspan="4" class="grp gs c-ram"><b>Memory</b></th><th scope="colgroup" colspan="2" class="grp gs c-gpu"><b>Graphics</b></th><th rowspan="2"></th></tr>
     <tr>${th("bench","single","Single","num gs")}${th("bench","multi","Multi","num")}${th("bench","read","Read"+u("GB/s"),"num gs")}${th("bench","write","Write"+u("GB/s"),"num")}${th("bench","copy","Copy"+u("GB/s"),"num")}${th("bench","latency","Latency"+u("ns"),"num")}${th("bench","gflops","Compute"+u("GFLOPS"),"num gs")}${th("bench","gbps","Copy"+u("GB/s"),"num")}</tr></thead><tbody>`
     + bench.map(([r,i]) => `<tr${r === base ? ' class="base"' : ""}>${devCell(r, r === base, true)}${dateCell(r)}` + cols.map(c => { const x = c.get(r), cls = "num" + (c.gs ? " gs" : "") + (c.w2 ? " w2" : ""), lab = ` data-l="${esc(c.l)}"`;
         if (typeof x !== "number") return `<td class="${cls} muted none"${lab}>–</td>`;
@@ -1215,7 +1219,7 @@ function renderResults(){
     if (secs < 45) return `<td class="num muted"${at} title="Too short to judge throttling">${esc(Math.round(p))}%</td>`;
     const pr = Math.round(p), c = pr >= 93 ? "ok" : pr >= 85 ? "warn" : "bad"; return `<td class="num"${at}><span class="${c}">${esc(pr)}%</span></td>`; };
   const startCell = (x, lab) => `<td class="num gs${x == null ? " muted none" : ""}" data-l="${lab}">${x == null ? "–" : esc(NUM_FMT[0].format(x))}</td>`;
-  $("resStress").innerHTML = `<thead><tr>${th("stress","device","Device","stick",' rowspan="2"')}${th("stress","date","Date","",' rowspan="2"')}${th("stress","load","Load","gs",' rowspan="2"')}${th("stress","secs","Duration","num",' rowspan="2"')}<th colspan="2" class="grp gs c-cpu"><b>CPU</b></th><th colspan="2" class="grp gs c-gpu"><b>GPU</b></th><th rowspan="2"></th></tr>
+  $("resStress").innerHTML = `<thead><tr>${th("stress","device","Device","stick",' rowspan="2"')}${th("stress","date","Date","",' rowspan="2"')}${th("stress","load","Load","gs",' rowspan="2"')}${th("stress","secs","Duration","num",' rowspan="2"')}<th scope="colgroup" colspan="2" class="grp gs c-cpu"><b>CPU</b></th><th scope="colgroup" colspan="2" class="grp gs c-gpu"><b>GPU</b></th><th rowspan="2"></th></tr>
     <tr>${th("stress","cpuStart","Start"+u("points"),"num gs")}${th("stress","cpuEnd","End","num")}${th("stress","gpuStart","Start"+u("GFLOPS"),"num gs")}${th("stress","gpuEnd","End","num")}</tr></thead><tbody>`
     + str.map(([r,i]) => { const t = r.stress; return `<tr>${devCell(r)}${dateCell(r)}<td class="gs w2" data-l="Load">${esc(WHAT_NAME[t.what])}</td><td class="num w2" data-l="Duration">${esc(fmtTime(t.secs))}</td>`
       + startCell(t.cpuStart, "CPU start\npoints") + endCell(t.cpuEnd, "CPU", t.secs) + startCell(t.gpuStart, "GPU start\nGFLOPS") + (t.gpuStopped ? `<td class="num" data-l="GPU end\n% of start"><span class="bad">stopped</span></td>` : endCell(t.gpuEnd, "GPU", t.secs)) + delCell(i) + `</tr>`; }).join("") + `</tbody>`;
@@ -1229,9 +1233,9 @@ function renderResults(){
   $("tab-results").querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
     const tbody = b.closest("tbody"), tableId = b.closest("table").id, pos = [...tbody.rows].indexOf(b.closest("tr"));
     const a = allResults(), wasBase = baselineKey, [gone] = a.splice(+b.dataset.del, 1); setResults(a); renderResults(); offerUndo(gone, wasBase !== baselineKey ? wasBase : "");
-    // keep keyboard focus in the table: on the row that moved into this place, or the one above
+    // keep keyboard focus in the table: on the row that moved into this place, or the one above, or Undo if the table is now empty
     const rows = $(tableId).tBodies[0] ? $(tableId).tBodies[0].rows : [], next = rows[Math.min(pos, rows.length - 1)];
-    const nb = next && next.querySelector("[data-del]"); if (nb) nb.focus(); });
+    const nb = next && next.querySelector("[data-del]"); if (nb) nb.focus(); else if ($("toast").classList.contains("on")) $("undoDel").focus(); });
   $("tab-results").querySelectorAll("[data-base]").forEach(b => b.onclick = () => { const key = b.closest("tr").querySelector("[data-del]").dataset.del; setBaseline(b.dataset.base); renderResults();
     const row = $("tab-results").querySelector(`[data-del="${key}"]`); const nb = row && row.closest("tr").querySelector("[data-base]"); if (nb) nb.focus(); });
   $("tab-results").querySelectorAll("[data-sort]").forEach(b => b.onclick = () => { const [t, k] = b.dataset.sort.split(":"); setSort(t, k); });
@@ -1240,12 +1244,13 @@ function renderResults(){
 let undoItem = null, undoTimer = 0;
 function hideUndo(){ undoItem = null; clearTimeout(undoTimer); $("toast").classList.remove("on"); }
 function offerUndo(r, base){ if (!r) return; undoItem = { r, base }; $("toastMsg").textContent = `Deleted ${r.device.name || "(unnamed)"}.`; $("toast").classList.add("on"); clearTimeout(undoTimer); undoTimer = setTimeout(hideUndo, 12000); }
-$("undoDel").onclick = () => { if (!undoItem) return; const { r, base } = undoItem, a = allResults(); if (!a.some(x => x.date === r.date && JSON.stringify(x.device) === JSON.stringify(r.device))) a.push(r); /* it may have been imported again meanwhile */ a.sort((x, y) => y.date.localeCompare(x.date)); setResults(a); if (base) setBaseline(base); hideUndo(); renderResults();
-  const b = $("tab-results").querySelector(`[data-del="${allResults().findIndex(x => x.date === r.date && x.device.name === r.device.name)}"]`); if (b) b.focus(); };
+const resultKey = r => r.type + "|" + r.date + "|" + JSON.stringify(r.device);
+$("undoDel").onclick = () => { if (!undoItem) return; const { r, base } = undoItem, a = allResults(), key = resultKey(r); if (!a.some(x => resultKey(x) === key)) a.push(r); /* it may have been imported again meanwhile */ a.sort((x, y) => y.date.localeCompare(x.date)); setResults(a); if (base) setBaseline(base); hideUndo(); renderResults(); renderScores();
+  if ($("tab-results").classList.contains("active")) { const b = $("tab-results").querySelector(`[data-del="${allResults().findIndex(x => resultKey(x) === key)}"]`); if (b) b.focus(); } };
 let flashTimer = 0;
 function flash(t){ $("resMsg").textContent = t; clearTimeout(flashTimer); flashTimer = setTimeout(() => $("resMsg").textContent = "", Math.max(4000, t.length * 80)); }
 $("copyRes").onclick = async () => {
-  const txt = allResults().map(r => `${new Date(r.date).toLocaleString()} | ${r.device.name || "(unnamed)"} (${r.device.os}, ${r.device.browser}) | ${r.type} | ${resultLine(r)}${flags(r).map(([t]) => " | " + t).join("")}`).join("\n");
+  const txt = allResults().map(r => `${new Date(r.date).toLocaleString()} | ${r.device.name || "(unnamed)"} (${r.device.os}, ${r.device.browser}) | ${r.type}${LEN_NAME[r.len] ? " (" + LEN_NAME[r.len] + ")" : ""} | ${resultLine(r)}${flags(r).map(([t]) => " | " + t).join("")}`).join("\n");
   try { await navigator.clipboard.writeText(txt || "No results"); flash("Copied."); }
   catch(e) { const ta = document.createElement("textarea"); ta.value = txt || "No results"; document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand("copy"); } catch(_) {} flash(ok ? "Copied." : "Copy failed. Use Export file instead."); ta.remove(); }
 };
@@ -1259,11 +1264,11 @@ $("importBtn").onclick = () => $("importRes").click();
 $("importRes").onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   try {
-    const data = JSON.parse(await f.text()); const inc = Array.isArray(data) ? data : data.results;
+    const data = JSON.parse(await f.text()); const inc = Array.isArray(data) ? data : data && data.results;
     if (!Array.isArray(inc)) throw new Error("not a results file");
-    const cur = allResults(); const seen = new Set(cur.map(r => r.date + "|" + JSON.stringify(r.device)));
+    const cur = allResults(); const seen = new Set(cur.map(resultKey));
     let dup = 0, skipped = 0; const fresh = new Set();
-    inc.forEach(x => { const r = cleanResult(x); if (!r) { skipped++; return; } const key = r.date + "|" + JSON.stringify(r.device); if (seen.has(key)) { dup++; return; } seen.add(key); cur.push(r); fresh.add(r); });
+    inc.forEach(x => { const r = cleanResult(x); if (!r) { skipped++; return; } const key = resultKey(r); if (seen.has(key)) { dup++; return; } seen.add(key); cur.push(r); fresh.add(r); });
     cur.sort((a,b) => b.date.localeCompare(a.date)); const over = Math.max(0, cur.length - 300); if (over) cur.length = 300;
     const added = cur.filter(r => fresh.has(r)).length;   // counted after trimming, so the message is true
     setResults(cur); renderResults();
@@ -1296,7 +1301,7 @@ renderDevInfo(); renderScores(); showBattery();
   catch(e) { gpuInfoText = "WebGPU not available"; }
   renderDevInfo();
 })();
-setTimeout(() => { if (!busy) checkSlowJs(); }, 400);   // after the page has settled
+setTimeout(() => { if (!busy && !document.hidden) checkSlowJs(); }, 400);   // after the page has settled
 redrawAll();
 </script>
 </body>

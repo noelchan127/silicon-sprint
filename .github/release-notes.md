@@ -34,8 +34,9 @@
 - If a CPU test failed partway through Run all, the tests that had already finished weren't saved.
 - Import could say results were imported when they had been left out because the list was full.
 - Export file names used the UTC date, which could be a day out.
-- Copy as text could say "Copied." when copying had failed.
+- Copy as text could say "Copied." when copying had failed, and now includes Quick/Precise labels.
 - The stress graph's time label could fall behind the real elapsed time.
+- Online version: updating to a new release now keeps both the main address and `index.html` in sync in the offline cache.
 
 The test workloads and the score scale are unchanged; only the measuring is more accurate.
 

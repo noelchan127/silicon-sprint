@@ -329,12 +329,34 @@ try {
       return n === 6 && g === 2 && Math.abs(r.single.score - 200) < 1e-6 && r.gpu.gflops === 5 && r.len === "precise" && r.method === METHOD && seen[5].startsWith("Round 3 of 3") && /GPU test stopped after round 1/.test(notes) && /wasn't steady during: CPU multi\./.test(notes) && $("resTable").textContent.includes("Precise") && $("benchProg").style.width === "100%"; }
     finally { [benchCpu, benchRam, benchGpu] = o; $("benchLen").value = "quick"; setResults(was); lastScores = ls; renderScores(); } }), "Precise runs three rounds, keeps the middle scores, survives a late GPU failure and says when the speed wasn't steady");
   check(await page.evaluate(() => { const d = { type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, single: { score: 5 } }; return flags(cleanResult(d))[0][0] === "older scoring" && flags(cleanResult({ ...d, method: 2 })).length === 0; }), "results from older versions are marked");
-  // Undo puts back a deleted result, including its place as baseline.
-  check(await page.evaluate(() => { const was = allResults(), mk = (n, d) => ({ type: "benchmark", date: d, device: { name: n, os: "b", browser: "c" }, single: { score: 900 } });
-    try { document.querySelector("button[data-tab=results]").click(); setResults([mk("A", "2026-03-02T00:00:00.000Z"), mk("B", "2026-03-01T00:00:00.000Z")]); setBaseline("2026-03-02T00:00:00.000Z|A"); renderResults();
-      document.querySelector('[data-del="0"]').click(); const gone = allResults().length === 1 && baselineKey === "" && $("toast").classList.contains("on");
-      $("undoDel").click(); return gone && allResults().length === 2 && allResults()[0].device.name === "A" && baselineKey.endsWith("|A") && !!document.querySelector("tr.base") && !$("toast").classList.contains("on"); }
-    finally { setBaseline(""); setResults(was); renderResults(); } }), "Undo restores a deleted result and its baseline");
+  // Unsteady speed on one of the three CPU workloads still triggers the warning (not hidden by the other two).
+  check(await page.evaluate(async () => { const bc = benchCpu, was = allResults(), ls = lastScores; setResults([]);
+    try { benchCpu = async () => { noteDip("CPU single-core", 0.3, "int"); noteDip("CPU single-core", 0.01, "float"); noteDip("CPU single-core", 0.01, "mem"); return { int: 1, float: 1, mem: 1, score: 1, threads: 1 }; };
+      $("benchLen").value = "quick"; await runBench("single"); const oneRound = /wasn't steady during: CPU single-core\./.test($("benchNotes").textContent);
+      let r = 0; benchCpu = async () => { r++; noteDip("CPU single-core", r === 1 ? 0.3 : 0.01, "int"); noteDip("CPU single-core", 0.01, "float"); noteDip("CPU single-core", 0.01, "mem"); return { int: 1, float: 1, mem: 1, score: 1, threads: 1 }; };
+      $("benchLen").value = "precise"; await runBench("single"); const oneBadOfThree = !/wasn't steady/.test($("benchNotes").textContent);
+      return oneRound && oneBadOfThree; }
+    finally { benchCpu = bc; $("benchLen").value = "quick"; setResults(was); lastScores = ls; renderScores(); } }), "unsteady speed on a single CPU workload is reported, while one bad round out of three in Precise is ignored");
+  // Undo puts back a deleted result, including its place as baseline, refreshes Benchmark scores, and receives focus when a table empties.
+  check(await page.evaluate(() => { const was = allResults(), ls = lastScores, mk = (n, d) => ({ type: "benchmark", date: d, device: { name: n, os: "b", browser: "c" }, single: { score: 900 } });
+    try { lastScores = { single: { score: 1800 } }; document.querySelector("button[data-tab=results]").click(); setResults([mk("A", "2026-03-02T00:00:00.000Z")]); setBaseline("2026-03-02T00:00:00.000Z|A"); renderResults();
+      document.querySelector('[data-del="0"]').click(); const focusUndo = document.activeElement === $("undoDel");
+      document.querySelector("button[data-tab=bench]").click(); const noRel = !document.querySelector("#scoreGrid .rel");
+      $("undoDel").click(); const gotRel = !!document.querySelector("#scoreGrid .rel");
+      return focusUndo && noRel && gotRel && allResults().length === 1 && baselineKey.endsWith("|A") && !$("toast").classList.contains("on"); }
+    finally { setBaseline(""); setResults(was); lastScores = ls; renderResults(); renderScores(); } }), "Undo restores a deleted result and its baseline, receives focus on an empty table, and refreshes Benchmark scores");
+  // Header theme button doesn't overlap nav buttons on narrow windows (560-600 px); null JSON import and early GPU crash summary work cleanly; Copy as text includes Quick/Precise.
+  const mid = await browser.newPage({ viewport: { width: 580, height: 700 } });
+  await mid.goto(page_url);
+  check(await mid.evaluate(() => { const tb = $("themeBtn").getBoundingClientRect();
+    return [...document.querySelectorAll("#nav button")].every(b => { const r = b.getBoundingClientRect(); return tb.right <= r.left || tb.left >= r.right || tb.bottom <= r.top || tb.top >= r.bottom; }); }), "theme button does not overlap nav tabs on 580 px screens");
+  await mid.close();
+  check(await page.evaluate(async () => { await $("importRes").onchange({ target: { files: [new File(["null"], "null.json")] } }); return $("resMsg").textContent === "Could not read that file: not a results file"; }), "importing JSON null reports a clean error");
+  check(await page.evaluate(() => { stress = { cpu: Array(15).fill(100), gpu: Array(5).fill(100), gpuErr: "GPU load stopped: test", elapsed: 15, dur: 0, what: "both" };
+    stressSummary(true); return $("stressGrid").textContent.includes("stopped"); }), "early GPU crash (<10 s) still shows GPU stopped in stress summary");
+  check(await page.evaluate(async () => { const was = allResults(); let copied = ""; Object.defineProperty(navigator, "clipboard", { value: { writeText: async t => { copied = t; } }, configurable: true });
+    try { setResults([{ type: "benchmark", method: 2, len: "precise", date: "2026-03-01T00:00:00.000Z", device: { name: "P", os: "Linux", browser: "Chrome 1" }, single: { score: 1000 } }]); await $("copyRes").onclick(); return copied.includes("benchmark (Precise)"); }
+    finally { setResults(was); delete navigator.clipboard; } }), "Copy as text includes Quick/Precise mode");
   // Scores say what they mean, and compare with the baseline once there is one.
   check(await page.evaluate(() => { const was = allResults(), ls = lastScores; try { lastScores = { single: { score: 1930 }, ram: { read: 40, latency: 60 } }; setResults([{ type: "benchmark", date: "2026-03-01T00:00:00.000Z", device: { name: "<i id=inj2>Base" }, single: { score: 965 }, ram: { read: 20, latency: 120 } }]);
       setBaseline(""); renderScores(); const a = $("scoreGrid").textContent.includes("1.9× the reference core"); setBaseline("2026-03-01T00:00:00.000Z|<i id=inj2>Base"); renderScores();
@@ -362,13 +384,16 @@ try {
   // Web version: serve the site the way GitHub Pages does (page as index.html plus web/*) under
   // /silicon-sprint/, check it installs its offline copy, then reload with the network off.
   const types = { ".html": "text/html", ".js": "text/javascript", ".webmanifest": "application/manifest+json", ".png": "image/png" };
+  let pageMarker = "";
   const server = createServer((req, res) => {
     let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
     if (!path.startsWith("/silicon-sprint/")) { res.writeHead(404); return res.end(); }
     path = path.slice("/silicon-sprint/".length) || "index.html";
     const file = path === "index.html" ? resolve("silicon-sprint.html") : join(resolve("web"), normalize(path));
     if (!file.startsWith(resolve("web")) && file !== resolve("silicon-sprint.html") || !existsSync(file)) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { "content-type": types[extname(file)] || "application/octet-stream" }); res.end(readFileSync(file));
+    let body = readFileSync(file);
+    if (path === "index.html" && pageMarker) body = body.toString("utf8").replace("</title>", pageMarker + "</title>");
+    res.writeHead(200, { "content-type": types[extname(file)] || "application/octet-stream" }); res.end(body);
   });
   await new Promise(r => server.listen(0, "127.0.0.1", r));
   const site = `http://localhost:${server.address().port}/silicon-sprint/`;
@@ -381,10 +406,11 @@ try {
     check(ready, "web version installs its offline copy");
     const manifestOk = await web.evaluate(async () => { const l = document.querySelector('link[rel=manifest]'); return !!l && (await (await fetch(l.href)).json()).name === "Silicon Sprint"; });
     check(manifestOk, "web version has an app manifest");
-    await web.reload(); await web.waitForTimeout(500);   // make sure the page is controlled and cached
+    pageMarker = " UPDATED";
+    await web.reload(); await web.waitForTimeout(500);   // visit /silicon-sprint/ online so both ./ and ./index.html refresh
     await ctx.setOffline(true);
-    await web.reload();
-    check((await web.title()).startsWith("Silicon Sprint") && await web.isVisible("#runAll"), "web version opens with the network off");
+    await web.goto(site + "index.html");
+    check((await web.title()).includes("UPDATED") && await web.isVisible("#runAll"), "web version opens offline with the updated copy at both ./ and ./index.html");
     check(webErrors.length === 0, "no page errors in the web version" + (webErrors.length ? ": " + webErrors.join(" | ") : ""));
   } finally { await ctx.close(); server.close(); }
 } catch (e) {

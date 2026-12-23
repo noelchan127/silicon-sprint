@@ -8,15 +8,14 @@ const ctx = await b.newContext({ viewport: { width: 1100, height: 900 }, deviceS
 await ctx.addInitScript(() => { Object.defineProperty(navigator, "hardwareConcurrency", { get: () => 12 }); Object.defineProperty(navigator, "deviceMemory", { get: () => 8 }); Object.defineProperty(navigator, "getBattery", { get: () => undefined }); });
 const p = await ctx.newPage();
 await p.goto("file://" + process.argv[2]); await p.waitForTimeout(800);
-const dev = (n, g) => ({ name: n, os: "Windows", browser: "Chrome 143", threads: 12, gpu: g });
-await p.evaluate(dev0 => {
+await p.evaluate(() => {
   gpuInfoText = "nvidia · ampere"; renderDevInfo(); $("devName").value = "Desktop";
   lastScores = { single: { score: 1930, int: 1985, float: 2104, mem: 1720, threads: 1 }, multi: { score: 12840, int: 13410, float: 14020, mem: 11230, threads: 12 },
     ram: { read: 38.1, write: 22.7, copy: 40.3, latency: 82.4 }, gpu: { gflops: 15200, gbps: 380.5 } };
   renderScores(); $("benchProgWrap").style.display = ""; $("benchProg").style.width = "100%"; $("benchStatus").textContent = "Done.";
-}, null);
+});
 const shot = async (name) => { await p.evaluate(() => { window.scrollTo(0, 0); document.activeElement && document.activeElement.blur(); }); await p.waitForTimeout(400); await p.screenshot({ path: `docs/screenshots/${name}.png`, fullPage: true }); };
-await shot("benchmark", "#tab-bench");
+await shot("benchmark");
 // Stress: 5 minutes of example data; the CPU eases off a little, the GPU holds steady.
 await p.click("button[data-tab=stress]");
 await p.evaluate(() => {
@@ -25,7 +24,7 @@ await p.evaluate(() => {
   for (let i = 0; i < 300; i++) { const f = i < 40 ? 1 : 1 - 0.09 * Math.min(1, (i - 40) / 120); cpu.push(12700 * f * (1 + n() * 0.02)); gpu.push(15100 * (i < 3 ? 0.97 : 1) * (1 + n() * 0.012)); }
   stress = { cpu, gpu, dur: 300, what: "both", elapsed: 300 }; drawStress(); stressSummary(true); $("stressStatus").textContent = "Finished.";
 });
-await shot("stress-test", "#tab-stress");
+await shot("stress-test");
 // Results: several example devices, compared against the work laptop.
 await p.click("button[data-tab=results]");
 await p.evaluate(() => { const dev = (n, os, g, t) => ({ name: n, os, browser: "Chrome 143", threads: t, gpu: g });
@@ -36,8 +35,8 @@ await p.evaluate(() => { const dev = (n, os, g, t) => ({ name: n, os, browser: "
    { type: "stress", date: "2026-12-16T11:00:00Z", device: dev("Work laptop", "Windows", "intel · xe-lpg", 22), stress: { what: "both", secs: 600, cpuStart: 8800, cpuEnd: 81, gpuStart: 1600, gpuEnd: 90 } },
    { type: "stress", date: "2026-12-15T11:00:00Z", device: dev("Desktop", "Windows", "nvidia · ampere", 12), stress: { what: "both", secs: 300, cpuStart: 12700, cpuEnd: 91, gpuStart: 15100, gpuEnd: 99 } } ]);
   setBaseline("2026-12-16T10:00:00.000Z|Work laptop"); renderResults(); document.activeElement.blur(); });
-await shot("results", "#tab-results");
+await shot("results");
 // Light theme version of the results, to show both themes.
 await p.evaluate(() => { applyTheme("light"); });
-await shot("results-light", "#tab-results");
+await shot("results-light");
 await b.close();
