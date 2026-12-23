@@ -6,7 +6,7 @@ A CPU, RAM and GPU benchmark, and a CPU and GPU stress test, that runs in any mo
 - **RAM:** read, write and copy speed (GB/s) and random-access latency (nanoseconds).
 - **GPU:** compute speed (GFLOPS) and memory copy speed (GB/s), using WebGPU.
 - **Stress test:** runs the CPU, the GPU or both flat out for 1 to 60 minutes, with a live graph that shows when the device slows itself down because of heat or power limits (throttling).
-- **Results:** saved in your browser, in tables you can sort by any column, with the best figures starred, and as cards on phones. Results affected by a slow browser setting, software graphics or a hidden tab are marked. Pick one device as a baseline to see every other result as a percentage of it. Export and import results to compare devices.
+- **Results:** saved in your browser, in tables you can sort by any column, with the best figures starred, and as cards on phones. Results affected by a slow browser setting, software graphics or a hidden tab are marked. Pick one device as a baseline to see every other result as a percentage of it. Rename results, undo a delete, and export and import results to compare devices.
 
 ## Screenshots
 
