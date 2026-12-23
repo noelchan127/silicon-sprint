@@ -94,7 +94,7 @@ details.about{font-size:15px}details.about>summary{font-weight:650}
 .res,.res tbody{display:block}.res thead{display:none}
 .res tbody tr{display:grid;grid-template-columns:repeat(4,1fr);gap:10px 8px;position:relative;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
 .res tbody td,.res tbody td.num,.res tbody td.gs{display:block;border:0;padding:0;text-align:left;background:none}
-.res tbody td.dev,.res tbody td.date{grid-column:1/-1}.res tbody td.dev{position:static;z-index:auto;box-shadow:none;background:none;padding-right:48px;min-width:0}.res td.date br{display:none}.res td.date .sep{display:inline}.res .renbtn{padding:9px;margin:-9px -5px}.res td.date{margin-top:-6px;color:var(--muted)}
+.res tbody td.dev,.res tbody td.date{grid-column:1/-1}.res tbody td.dev{position:static;z-index:auto;box-shadow:none;background:none;padding-right:48px;min-width:0}.res td.date br{display:none}.res td.date .sep{display:inline}.res .renbtn{padding:9px 9px 5px;margin:-9px -5px -5px}.res td.date{margin-top:-6px;color:var(--muted)}
 .res tbody td.w2{grid-column:span 2}.res tbody td.none{display:none}
 .res td[data-l]::before{content:attr(data-l);display:block;white-space:pre-line;font-size:11px;line-height:1.35;font-weight:400;color:var(--muted)}
 .res td.best .val::before{content:"★ ";color:var(--accent);font-size:11px}
@@ -539,18 +539,20 @@ onmessage=e=>{
     if(!buf){ try{ buf=new ArrayBuffer(d.bytes); }catch(err){ noMem(d); return; } }
     if(d.test==="lat"){
       const LINE=16, lines=(d.bytes/64)|0, a=new Int32Array(buf);
-      // Visit every line once, in one cycle: 2 MB areas in random order, and the lines inside each area in
-      // random order. Keeping the jumps inside 2 MB areas (like native latency tools) means the result is the
-      // RAM's delay, not mostly the extra address-lookup cost of jumping anywhere in a huge block.
-      const WIN=32768, wins=Math.ceil(lines/WIN); let perm, order;
+      // Visit every line once, in one cycle, staying inside one 2 MB area at a time (like native latency tools), so the
+      // result is the RAM's delay, not mostly the extra address-lookup cost of jumping anywhere in a huge block.
+      // Each visit to an area touches only one line in every 512 bytes; the block is gone through 8 times to reach the
+      // rest. Otherwise the processor, which fetches neighbouring lines in advance, would have the next ones ready.
+      const WIN=32768, SLOT=8, wins=Math.ceil(lines/WIN); let perm, order;
       try{ perm=new Int32Array(lines); order=new Int32Array(wins); }catch(err){ noMem(d); return; }
       let r=((Math.random()*4294967296)>>>0)||1; const rnd=n=>{ r^=r<<13; r^=r>>>17; r^=r<<5; return (r>>>0)%n; };
       for(let w=0;w<wins;w++)order[w]=w;
-      for(let i=wins-1;i>0;i--){ const j=rnd(i+1),x=order[i]; order[i]=order[j]; order[j]=x; }
       let k=0;
-      for(let w=0;w<wins;w++){ const s0=order[w]*WIN, s1=Math.min(s0+WIN,lines), k0=k;
-        for(let i=s0;i<s1;i++)perm[k++]=i;
-        for(let i=k-1;i>k0;i--){ const j=k0+rnd(i-k0+1),x=perm[i]; perm[i]=perm[j]; perm[j]=x; } }
+      for(let ph=0;ph<SLOT;ph++){
+        for(let i=wins-1;i>0;i--){ const j=rnd(i+1),x=order[i]; order[i]=order[j]; order[j]=x; }
+        for(let w=0;w<wins;w++){ const s0=order[w]*WIN, s1=Math.min(s0+WIN,lines), k0=k;
+          for(let i=s0;i<s1;i+=SLOT){ const h=Math.imul(i+1,2654435761)>>>0; perm[k++]=i+(((h>>>29)+ph*(((h>>>27)&3)*2+1))&7); }   // a different line of the 8 each time
+          for(let i=k-1;i>k0;i--){ const j=k0+rnd(i-k0+1),x=perm[i]; perm[i]=perm[j]; perm[j]=x; } } }
       for(let i=0;i<lines;i++) a[perm[i]*LINE]=perm[(i+1)%lines]*LINE;
       perm=null; order=null;
       let at=0,c=0,last=performance.now(); report(0,last);
@@ -808,7 +810,7 @@ const steadiness = {};   // key -> { name, dips: how unsteady each round was }
 const noteDip = (name, dip, sub = "") => { const k = name + "\0" + sub; (steadiness[k] = steadiness[k] || { name, dips: [] }).dips.push(dip || 0); };
 let runLens = null;   // fixed at the start of each run so every stage uses the same length
 function benchLens(){ return runLens || ($("benchLen").value === "quick" ? {warm:700, meas:2500, gpu:3000, rounds:1} : {warm:1200, meas:5000, gpu:6000, rounds: $("benchLen").value === "precise" ? 3 : 1}); }
-const METHOD = 2;   // how benchmarks are measured; 2 = threads fully stopped between tests, scored from the faster readings
+const METHOD = 3;   // how benchmarks are measured; 2 = threads fully stopped between tests, scored from the faster readings; 3 = latency not helped by prefetching
 const median = v => { const s = v.slice().sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m-1] + s[m]) / 2; };
 /** Combine several rounds of one test: the middle value of each figure; warnings from any round are kept. */
 function combineRounds(w, list){
@@ -869,7 +871,8 @@ async function runBench(which){
   const saved = { type:"benchmark", len: $("benchLen").value, method: METHOD };
   const got = {}, failed = {};
   Object.keys(steadiness).forEach(k => delete steadiness[k]);
-  const keep = () => { if (hiddenDuringRun) saved.hidden = true; if (slowJs && (saved.single || saved.multi)) saved.slow = true; const any = !!(saved.single || saved.multi || saved.ram || saved.gpu); if (any) saveResult(saved); return any; };
+  const unevenTests = () => [...new Set(Object.values(steadiness).filter(x => median(x.dips) > 0.1).map(x => x.name))];
+  const keep = () => { if (unevenTests().length) saved.uneven = true; if (hiddenDuringRun) saved.hidden = true; if (slowJs && (saved.single || saved.multi)) saved.slow = true; const any = !!(saved.single || saved.multi || saved.ram || saved.gpu); if (any) saveResult(saved); return any; };
   try {
     for (let q=0;q<rounds;q++) for (let i=0;i<plan.length;i++){
       const w = plan[i]; if (failed[w]) continue;
@@ -903,7 +906,7 @@ async function runBench(which){
   if (ram && ram.slowRead) notes.push(["info", ramWasmOk ? "The browser wouldn't give the fast read routine enough memory on some threads, so they used a slower method and RAM read speed may be understated." : "This browser doesn't support the fast read routine (WebAssembly SIMD), so RAM read speed may be understated."]);
   if (saved.slow) notes.unshift(["bad", "JavaScript optimisation seems to be off in this browser, so the CPU scores are far too low. The saved result is marked \"slow browser\". See the settings list above."]);
   if (saved.gpu && saved.gpu.soft) notes.push(["bad", "The GPU test ran in software on the processor, not on a graphics chip, so it's far too low. Turn on graphics acceleration in the browser's settings. The saved result is marked \"software graphics\"."]);
-  const uneven = [...new Set(Object.values(steadiness).filter(x => median(x.dips) > 0.1).map(x => x.name))];
+  const uneven = unevenTests();
   if (uneven.length && Object.keys(got).length) { notes.push(["info", `The speed wasn't steady during: ${uneven.join(", ")}. Something else may be using the device, or it's slowing down from heat. Close other apps, let it cool for a minute and run it again.`]); }
   const tn = threadNote(saved, reportedThreads); if (tn) notes.push(["info", tn]);
   $("benchNotes").innerHTML = notes.map(([c,t]) => `<div class="note ${c}">${esc(t)}</div>`).join("");
@@ -1100,6 +1103,7 @@ function cleanResult(r){
     device: { name: str(r.device.name, 60), os: str(r.device.os, 40), browser: str(r.device.browser, 40), threads: num(r.device.threads, 1, 4096), gpu: str(r.device.gpu, 200) } };
   if (r.hidden === true) out.hidden = true;
   if (r.slow === true) out.slow = true;
+  if (r.uneven === true) out.uneven = true;
   if (r.type === "benchmark" && num(r.method, 2, 99) != null) out.method = r.method;
   if (r.type === "benchmark" && ["quick", "std", "precise"].includes(r.len)) out.len = r.len;
   if (r.type === "benchmark") {
@@ -1122,7 +1126,8 @@ function cleanResult(r){
 }
 /** Short warnings shown beside a saved result: [label, explanation]. */
 function flags(r){ const a = [], m = r.ram || {};
-  if (r.type === "benchmark" && !r.method) a.push(["older scoring", "Measured by version 1.2.0 or earlier, which could read too low, by up to about a third in Quick mode. Run it again for a fair comparison"]);
+  if (r.type === "benchmark" && !(r.method >= METHOD)) a.push(["older scoring", "Measured by an earlier version: speeds could read too low, and so could latency. Run it again for a fair comparison"]);
+  if (r.uneven) a.push(["unsteady", "The speed varied during at least one test, so something else may have been using the device, or it was slowing down from heat"]);
   if (r.hidden) a.push(["tab was hidden", "The tab was hidden during the test, so figures may be too low"]);
   if (r.slow) a.push(["slow browser", "JavaScript optimisation seemed to be off, so CPU figures are far too low"]);
   if ((r.gpu && r.gpu.soft) || (r.stress && r.stress.gpuSoft)) a.push(["software graphics", "The GPU test ran on the processor, not a graphics chip"]);
@@ -1259,7 +1264,10 @@ function renderResults(){
 }
 /** Turn a result's name into a text box: Enter or clicking away saves, Escape cancels. The row is updated in place rather than
     redrawn, so clicking another button while renaming still works. */
-let renaming = false, redrawAfterRename = false;
+let renaming = false, redrawAfterRename = false, finishRename = null;
+// Pressing a button while renaming: keep the row still until the click has landed (closing the box would move the button), then save the name first.
+$("tab-results").addEventListener("mousedown", e => { if (renaming && e.target.closest("button")) e.preventDefault(); }, true);
+$("tab-results").addEventListener("click", e => { if (renaming && e.target.closest("button")) finishRename(true, false); }, true);
 function startRename(btn){
   const first = allResults()[+btn.dataset.ren]; if (!first) return;
   const key = resultKey(first), label = btn.parentNode.querySelector("b"), inp = document.createElement("input");
@@ -1270,10 +1278,12 @@ function startRename(btn){
     if (save && r && r.device.name !== name) {
       const wasBase = r.type === "benchmark" && baselineKey === baseKey(r); r.device.name = name; setResults(a);
       const shown = name || "(unnamed)", bb = btn.parentNode.querySelector("[data-base]"); label.textContent = shown; btn.setAttribute("aria-label", "Rename " + shown);
+      if (resSort[r.type === "benchmark" ? "bench" : "stress"].key === "device") redrawAfterRename = true;   // it may belong elsewhere now
       if (wasBase) { setBaseline(baseKey(r)); showBaseNote(r); } else if (bb) bb.dataset.base = baseKey(r);
     }
     inp.replaceWith(label); btn.style.display = "";
     if (redrawAfterRename) { redrawAfterRename = false; renderResults(); if (focusBtn) refocus(`[data-ren="${a.indexOf(r)}"]`); } else if (focusBtn) btn.focus(); };
+  finishRename = finish;
   inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); finish(true, true); } else if (e.key === "Escape") finish(false, true); };
   inp.onblur = () => finish(true, false);
   label.replaceWith(inp); btn.style.display = "none"; inp.focus(); inp.select();

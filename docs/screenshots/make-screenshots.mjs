@@ -29,9 +29,9 @@ await shot("stress-test");
 await p.click("button[data-tab=results]");
 await p.evaluate(() => { const dev = (n, os, g, t) => ({ name: n, os, browser: "Chrome 143", threads: t, gpu: g });
   setResults([
-   { type: "benchmark", method: 2, date: "2026-12-16T10:00:00Z", device: dev("Work laptop", "Windows", "intel · xe-lpg", 22), single: { score: 1480 }, multi: { score: 9120, threads: 22 }, ram: { read: 29.4, write: 18.2, copy: 31.0, latency: 169.3 }, gpu: { gflops: 1650, gbps: 48.2 } },
-   { type: "benchmark", method: 2, date: "2026-12-15T10:00:00Z", device: dev("Desktop", "Windows", "nvidia · ampere", 12), single: { score: 1930 }, multi: { score: 12840, threads: 12 }, ram: { read: 38.1, write: 22.7, copy: 40.3, latency: 82.4 }, gpu: { gflops: 15200, gbps: 380.5 } },
-   { type: "benchmark", method: 2, date: "2026-12-14T10:00:00Z", device: dev("Tablet", "Android", "qualcomm · adreno", 8), single: { score: 1350 }, multi: { score: 6100, threads: 8 }, ram: { read: 24.8, write: 16.1, copy: 27.5, latency: 141.0 }, gpu: { gflops: 1900, gbps: 41.7 } },
+   { type: "benchmark", method: 3, date: "2026-12-16T10:00:00Z", device: dev("Work laptop", "Windows", "intel · xe-lpg", 22), single: { score: 1480 }, multi: { score: 9120, threads: 22 }, ram: { read: 29.4, write: 18.2, copy: 31.0, latency: 169.3 }, gpu: { gflops: 1650, gbps: 48.2 } },
+   { type: "benchmark", method: 3, date: "2026-12-15T10:00:00Z", device: dev("Desktop", "Windows", "nvidia · ampere", 12), single: { score: 1930 }, multi: { score: 12840, threads: 12 }, ram: { read: 38.1, write: 22.7, copy: 40.3, latency: 82.4 }, gpu: { gflops: 15200, gbps: 380.5 } },
+   { type: "benchmark", method: 3, date: "2026-12-14T10:00:00Z", device: dev("Tablet", "Android", "qualcomm · adreno", 8), single: { score: 1350 }, multi: { score: 6100, threads: 8 }, ram: { read: 24.8, write: 16.1, copy: 27.5, latency: 141.0 }, gpu: { gflops: 1900, gbps: 41.7 } },
    { type: "stress", date: "2026-12-16T11:00:00Z", device: dev("Work laptop", "Windows", "intel · xe-lpg", 22), stress: { what: "both", secs: 600, cpuStart: 8800, cpuEnd: 81, gpuStart: 1600, gpuEnd: 90 } },
    { type: "stress", date: "2026-12-15T11:00:00Z", device: dev("Desktop", "Windows", "nvidia · ampere", 12), stress: { what: "both", secs: 300, cpuStart: 12700, cpuEnd: 91, gpuStart: 15100, gpuEnd: 99 } } ]);
   setBaseline("2026-12-16T10:00:00.000Z|Work laptop"); renderResults(); document.activeElement.blur(); });

@@ -4,7 +4,7 @@
 
 ### New
 - **Precise mode (about 4 minutes):** runs every test three times and keeps the middle result, for the most repeatable figures.
-- The page tells you if the speed wasn't steady during a test, and Quick and Precise results are labelled.
+- The page tells you if the speed wasn't steady during a test and marks the saved result, and Quick and Precise results are labelled.
 - **Slow browser warning:** if the browser's JavaScript optimisation is turned off (a security setting that can cut CPU scores by 90% or more), the page warns you before you run anything.
 - **Warning marks on saved results:** results are marked if the browser was in slow mode, the GPU test ran in software, the RAM test used a smaller block or slower method, or the tab was hidden.
 - **Scores mean something:** CPU scores show how they compare with the reference core, or every figure compares with your baseline if you've set one.
@@ -30,7 +30,8 @@
 ### Fixed
 - **Multi-core and RAM scores were too low.** Chrome keeps a stopped background thread running for about 2 seconds, so each test overlapped the next. Threads now stop fully before the next test starts. With this and the steadier scoring below, multi-core and RAM speeds came out about 30-60% higher in Quick mode and 10-15% higher in Standard on our test machine.
 - **Scores vary less between runs.** Tests are scored from many short readings, ignoring the slower half, so brief interruptions matter much less. Single-core is tried on two fresh threads, which helps on processors with performance and efficiency cores. The progress bar also uses less processor and graphics time.
-- RAM latency is more reliable: one stalled thread no longer affects the others' readings, and running short of memory partway keeps the figure already measured.
+- **RAM latency read too low.** The processor could fetch some of the memory in advance, hiding part of the delay. Expect noticeably higher (more realistic) figures than before.
+- RAM latency is also more reliable: one stalled thread no longer affects the others' readings, and running short of memory partway keeps the figure already measured.
 - CPU + GPU stress tests on devices where the GPU can't start were labelled and saved as CPU + GPU. They're now shown and saved as CPU.
 - Stop did nothing, and the page could stay stuck, if the browser never finished starting the test's background threads.
 - Scores shown after pressing Stop disappeared when the page was reloaded.

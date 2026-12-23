@@ -328,7 +328,7 @@ try {
       $("benchLen").value = "precise"; await runBench("all"); const r = allResults()[0], notes = $("benchNotes").textContent; renderResults();
       return n === 6 && g === 2 && Math.abs(r.single.score - 200) < 1e-6 && r.gpu.gflops === 5 && r.len === "precise" && r.method === METHOD && seen[5].startsWith("Round 3 of 3") && /GPU test stopped after round 1/.test(notes) && /wasn't steady during: CPU multi\./.test(notes) && $("resTable").textContent.includes("Precise") && $("benchProg").style.width === "100%"; }
     finally { [benchCpu, benchRam, benchGpu] = o; $("benchLen").value = "quick"; setResults(was); lastScores = ls; renderScores(); } }), "Precise runs three rounds, keeps the middle scores, survives a late GPU failure and says when the speed wasn't steady");
-  check(await page.evaluate(() => { const d = { type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, single: { score: 5 } }; return flags(cleanResult(d))[0][0] === "older scoring" && flags(cleanResult({ ...d, method: 2 })).length === 0; }), "results from older versions are marked");
+  check(await page.evaluate(() => { const d = { type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, single: { score: 5 } }; return flags(cleanResult(d))[0][0] === "older scoring" && flags(cleanResult({ ...d, method: 2 }))[0][0] === "older scoring" && flags(cleanResult({ ...d, method: 3, uneven: true }))[0][0] === "unsteady" && flags(cleanResult({ ...d, method: 3 })).length === 0; }), "results from older versions are marked");
   // Unsteady speed on one of the three CPU workloads still triggers the warning (not hidden by the other two).
   check(await page.evaluate(async () => { const bc = benchCpu, was = allResults(), ls = lastScores; setResults([]);
     try { benchCpu = async () => { noteDip("CPU single-core", 0.3, "int"); noteDip("CPU single-core", 0.01, "float"); noteDip("CPU single-core", 0.01, "mem"); return { int: 1, float: 1, mem: 1, score: 1, threads: 1 }; };
@@ -357,10 +357,10 @@ try {
   check(await page.evaluate(() => { stress = { cpu: Array(15).fill(100), gpu: Array(5).fill(100), gpuErr: "GPU load stopped: test", elapsed: 15, dur: 0, what: "both" };
     stressSummary(true); return $("stressGrid").textContent.includes("stopped (see above)"); }), "early GPU crash (<10 s) still shows GPU stopped in stress summary");
   check(await page.evaluate(async () => { const was = allResults(); let copied = ""; Object.defineProperty(navigator, "clipboard", { value: { writeText: async t => { copied = t; } }, configurable: true });
-    try { setResults([{ type: "benchmark", method: 2, len: "precise", date: "2026-03-01T00:00:00.000Z", device: { name: "P", os: "Linux", browser: "Chrome 1" }, single: { score: 1000 } }]); await $("copyRes").onclick(); return copied.includes("benchmark (Precise)"); }
+    try { setResults([{ type: "benchmark", method: 3, len: "precise", date: "2026-03-01T00:00:00.000Z", device: { name: "P", os: "Linux", browser: "Chrome 1" }, single: { score: 1000 } }]); await $("copyRes").onclick(); return copied.includes("benchmark (Precise)"); }
     finally { setResults(was); delete navigator.clipboard; } }), "Copy as text includes Quick/Precise mode");
   // Renaming a saved result: Enter saves, Escape cancels, clicking elsewhere saves without losing the click, and the baseline follows the name.
-  check(await page.evaluate(async () => { const was = allResults(), mk = (n, d) => ({ type: "benchmark", method: 2, date: d, device: { name: n, os: "b", browser: "c" }, single: { score: 900 } });
+  check(await page.evaluate(async () => { const was = allResults(), mk = (n, d) => ({ type: "benchmark", method: 3, date: d, device: { name: n, os: "b", browser: "c" }, single: { score: 900 } });
     try { document.querySelector("button[data-tab=results]").click(); setResults([mk("", "2026-03-02T00:00:00.000Z"), mk("B", "2026-03-01T00:00:00.000Z")]); setBaseline("2026-03-02T00:00:00.000Z|"); renderResults();
       const edit = (i, v, key) => { document.querySelector(`#resTable [data-ren="${i}"]`).click(); const inp = document.querySelector(".devhead input"); inp.value = v; if (key) inp.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); return inp; };
       edit(0, "  <i id=inj3>Laptop ", "Enter"); const a = allResults()[0].device.name === "<i id=inj3>Laptop" && !document.getElementById("inj3") && baselineKey.endsWith("|<i id=inj3>Laptop") && $("baseNote").textContent.includes("Laptop") && document.activeElement.dataset.ren === "0";
@@ -369,6 +369,23 @@ try {
       const inp = edit(1, "D"); saveResult(mk("new", "")); const kept = inp.isConnected; inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); const all = allResults(), d = kept && all.length === 3 && all[2].device.name === "D" && all[0].device.name !== "D" && document.querySelectorAll("#resTable tbody tr").length === 3;
       await $("importRes").onchange({ target: { files: [new File([JSON.stringify([mk("B", "2026-03-01T00:00:00.000Z")])], "a.json")] } }); return a && b && c && d && allResults().length === 3; }
     finally { setBaseline(""); setResults(was); renderResults(); } }), "saved results can be renamed safely, and the baseline and imports still recognise them");
+  // Real clicks while renaming: a button on the same row still works although the row changes width, and a device-name sort is kept.
+  { const rp = await browser.newPage({ viewport: { width: 1100, height: 800 } }); await rp.goto(page_url);
+    await rp.evaluate(() => { const mk = (n, d) => ({ type: "benchmark", method: 3, date: d, device: { name: n, os: "b", browser: "c" }, single: { score: 900 } });
+      document.querySelector("button[data-tab=results]").click(); setResults([mk("Work laptop", "2026-03-02T00:00:00.000Z"), mk("PC", "2026-03-01T00:00:00.000Z")]); renderResults(); });
+    await rp.click('#resTable [data-ren="1"]'); const bb = await rp.locator("#resTable tbody tr:nth-child(2) .basebtn").boundingBox();
+    await rp.mouse.move(bb.x + bb.width/2, bb.y + bb.height/2); await rp.mouse.down(); await rp.waitForTimeout(80); await rp.mouse.up();
+    const same = await rp.evaluate(() => baselineKey.endsWith("|PC") && !document.querySelector(".devhead input"));
+    await rp.click('#resTable [data-ren="1"]'); await rp.keyboard.type("P2"); await rp.click("#resTable tbody tr:nth-child(1) [data-del]");
+    const other = await rp.evaluate(() => allResults().map(r => r.device.name).join() === "P2"); await rp.click("#undoDel");
+    await rp.click('[data-sort="bench:device"]'); await rp.click('#resTable [data-ren="1"]'); await rp.keyboard.type("Zed"); await rp.keyboard.press("Enter");
+    const order = await rp.evaluate(() => [...document.querySelectorAll("#resTable tbody b")].map(b => b.textContent).join() + "|" + document.activeElement.dataset.ren);
+    check(same && other && order === "Work laptop,Zed|1", "clicks land while renaming, and the list stays sorted by device" + (same && other ? "" : " " + [same, other, order])); await rp.close(); }
+  // The latency chain visits every line exactly once, taking only one line per 512 bytes on each visit to an area (or prefetching makes it read low).
+  check(await page.evaluate(() => { const src = RAM_WORKER_SRC, a = src.indexOf("const WIN=32768"), z = src.indexOf("for(let i=0;i<lines;i++) a[perm"); const perm = new Function("lines", "noMem", "d", src.slice(a, z) + " return perm;")(98304);
+    const seen = new Uint8Array(98304); let clash = 0; perm.forEach(x => seen[x]++);
+    for (let k = 0; k < perm.length; k += 4096) clash += 4096 - new Set([...perm.subarray(k, k + 4096)].map(x => x >> 3)).size;   // one visit to one 2 MB area
+    return seen.every(x => x === 1) && clash === 0; }), "latency test visits every line once, and only one line per 512 bytes on each visit to an area");
   // Software graphics is noted on the stress test and the device info; boxes hold their place until there's a figure.
   check(await page.evaluate(() => { stress = { cpu: [1,1], gpu: [1,1], elapsed: 2, dur: 60, what: "both" }; stressSummary(false); const live = $("stressGrid").textContent.match(/measuring/g).length === 2;
     stress = { cpu: [], gpu: Array(60).fill(5), elapsed: 60, dur: 60, what: "gpu", gpuSoft: true }; const notes = stressSummary(true).some(n => /ran in software/.test(n[1]));
@@ -389,8 +406,8 @@ try {
   check(await page.evaluate(() => { document.querySelector("button[data-tab=stress]").click(); const at = v => { stress = { cpu: Array(40).fill(100).concat(Array(20).fill(v)), gpu: [], elapsed: 60, dur: 60, what: "cpu" }; drawStress(); return $("chartScale").textContent; };
     const mild = at(90), deep = at(30); stressSummary(true); const end = $("stressGrid").textContent.includes("CPU at end"); stressSummary(false); return mild.includes("starts at 50%") && deep === "" && end && $("stressGrid").textContent.includes("CPU now"); }), "stress graph zooms in for mild drops and shows the full scale for deep ones");
   // Warning marks survive saving and importing, and software graphics is recognised (this test browser uses it).
-  check(await page.evaluate(() => { const c = cleanResult({ type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, method: 2, slow: true, hidden: true, single: { score: 5 }, ram: { read: 5, latency: 9, reduced: true, slowRead: true }, gpu: { gflops: 1, gbps: 1, soft: true } });
-    const bad = cleanResult({ type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, method: 2, slow: "<b>", single: { score: 5 } });
+  check(await page.evaluate(() => { const c = cleanResult({ type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, method: 3, slow: true, hidden: true, single: { score: 5 }, ram: { read: 5, latency: 9, reduced: true, slowRead: true }, gpu: { gflops: 1, gbps: 1, soft: true } });
+    const bad = cleanResult({ type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, method: 3, slow: "<b>", single: { score: 5 } });
     return flags(c).map(f => f[0]).join() === "tab was hidden,slow browser,software graphics,smaller RAM block,slow RAM read" && flags(bad).length === 0; }), "saved results keep their warning marks");
   if (hasGpu) check(scores.gpu.soft === true, "software graphics is recognised");
   // Slow mode: not flagged normally; flagged, warned about and saved when JavaScript optimisation is off.
