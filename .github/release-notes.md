@@ -1,6 +1,10 @@
 ## Next release (not released yet; merge into the new version's notes and remove this heading and the 1.2.0 notes when releasing)
 
+**Please run your benchmarks again.** Earlier versions could score too low, and older saved results are now marked "older scoring" (see the first item under Fixed).
+
 ### New
+- **Precise mode (about 4 minutes):** runs every test three times and keeps the middle result, for the most repeatable figures.
+- The page tells you if the speed wasn't steady during a test, and Quick and Precise results are labelled.
 - **Slow browser warning:** if the browser's JavaScript optimisation is turned off (a security setting that can cut CPU scores by 90% or more), the page warns you before you run anything.
 - **Warning marks on saved results:** results are marked if the browser was in slow mode, the GPU test ran in software, the RAM test used a smaller block or slower method, or the tab was hidden.
 - **Scores mean something:** CPU scores show how they compare with the reference core, or every figure compares with your baseline if you've set one.
@@ -22,6 +26,8 @@
 - About: updated the list of browsers that support the GPU tests.
 
 ### Fixed
+- **Multi-core and RAM scores were too low.** Chrome keeps a stopped background thread running for about 2 seconds, so each test overlapped the next. Threads now stop fully before the next test starts. With this and the steadier scoring below, multi-core and RAM speeds came out about 30-60% higher in Quick mode and 10-15% higher in Standard on our test machine.
+- **Scores vary less between runs.** Tests are scored from many short readings, ignoring the slower half, so brief interruptions matter much less. Single-core is tried on two fresh threads, which helps on processors with performance and efficiency cores. The progress bar also uses less processor and graphics time.
 - CPU + GPU stress tests on devices where the GPU can't start were labelled and saved as CPU + GPU. They're now shown and saved as CPU.
 - Stop did nothing, and the page could stay stuck, if the browser never finished starting the test's background threads.
 - Scores shown after pressing Stop disappeared when the page was reloaded.
@@ -31,7 +37,7 @@
 - Copy as text could say "Copied." when copying had failed.
 - The stress graph's time label could fall behind the real elapsed time.
 
-Scores are measured exactly as before.
+The test workloads and the score scale are unchanged; only the measuring is more accurate.
 
 ---
 

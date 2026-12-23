@@ -52,7 +52,7 @@ label{font-size:14px}
 select,input[type=number],input[type=text]{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit}
 input[type=number]{width:80px}
 .progress{height:8px;background:var(--panel2);border-radius:6px;overflow:hidden;border:1px solid var(--line)}
-.progress>div{height:100%;width:0;background:var(--accent);transition:width .2s}
+.progress>div{height:100%;width:0;background:var(--accent)}
 .status{min-height:22px;font-size:14px;color:var(--muted);margin-top:8px}
 #stressChart{height:280px;margin-top:12px}
 canvas{width:100%;display:block;background:var(--panel2);border-radius:8px;border:1px solid var(--line)}
@@ -134,7 +134,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
     <div class="row controls">
       <button class="btn primary big" id="runAll">Run all</button>
       <button class="btn danger big" id="stopBench" disabled>Stop</button>
-      <label>Length <select id="benchLen"><option value="quick">Quick (~45 s)</option><option value="std" selected>Standard (~75 s)</option></select></label>
+      <label>Length <select id="benchLen"><option value="quick">Quick (~45 s)</option><option value="std" selected>Standard (~75 s)</option><option value="precise">Precise (~4 min)</option></select></label>
       <label>Save as <input type="text" id="devName" placeholder="e.g. Work laptop" size="18" maxlength="60" aria-label="Device name for saved results"></label>
     </div>
     <div id="benchProgWrap" style="display:none"><div class="progress" style="margin-top:14px"><div id="benchProg"></div></div></div>
@@ -238,6 +238,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
     <details class="fold about"><summary>What the tests do</summary><div>
     <ul>
       <li><b>CPU single-core / multi-core:</b> three workloads (whole-number maths, decimal maths, and memory access), run on one thread and then on every thread. The score is the geometric mean of the three. Scores are scaled so one core of the reference machine (a cloud server core, in Chrome) scores about 1000.</li>
+      <li><b>How scores stay steady:</b> each test is split into readings of about a quarter of a second, and the score is the average of the faster half, because anything else running can only slow a test down. Single-core runs on two fresh threads and keeps the faster, in case the system puts one on a slow efficiency core. <b>Precise</b> runs everything three times and keeps the middle result; use it when you want the most repeatable figures.</li>
       <li><b>Slow mode check:</b> compares ordinary page code with a routine built into the browser. If page code is far slower than it should be, JavaScript optimisation is probably off, so the page warns you and marks CPU results.</li>
       <li><b>RAM:</b> read, write and copy speed (GB/s) using every thread on a block of memory much larger than the processor's cache, and latency (nanoseconds, lower is better): how long one random memory access takes. Latency runs once on a single thread and, on devices with enough threads, once more on several threads at the same time, and reports the fastest: a lone thread isn't slowed by the others, but the system may put it on a slower efficiency core. Speeds are lower than in native tools such as AIDA64 because browser code adds overhead, but they are fine for comparing devices with this page.</li>
       <li><b>GPU:</b> uses WebGPU to measure raw compute speed (GFLOPS, billions of calculations per second) and memory copy speed (GB/s).</li>
@@ -390,7 +391,9 @@ function uFloat(){for(let i=0;i<32;i++){for(let j=0;j<32;j++){let s=0;for(let k=
 function uMem(){let idx=(seed=(seed+0x9e3779b9)|0)&MASK,s=0;for(let i=0;i<30000;i++){idx=(Math.imul(idx,1103515245)+12345)&MASK;mem[idx]=(mem[idx]+i)|0;s=(s+mem[(idx^1023)&MASK])|0;}return s;}
 function uMix(){return uInt()+uFloat()+uMem();}
 const FN={int:uInt,float:uFloat,mem:uMem,mix:uMix};
-onmessage=e=>{const f=FN[e.data.test];let c=0,last=performance.now();postMessage({c:0,t:last});for(;;){sink+=f();c++;const now=performance.now();if(now-last>=50){postMessage({c:c,t:now,s:sink&1});last=now;}}};
+let halt=false; const ch=new MessageChannel();
+onmessage=e=>{if(e.data.stop){halt=true;postMessage({stopped:true});return;}const f=FN[e.data.test];let c=0,last=performance.now();postMessage({c:0,t:last});
+ch.port1.onmessage=()=>{if(halt)return;for(;;){sink+=f();c++;const now=performance.now();if(now-last>=50){postMessage({c:c,t:now,s:sink&1});last=now;break;}}ch.port2.postMessage(0);};ch.port2.postMessage(0);};
 postMessage({ready:true});
 `;
 // Score scale: about 1000 points per test = one core of the reference machine (a cloud server core, Chrome).
@@ -400,7 +403,15 @@ function getWorkerURL(){ if (!workerURL) workerURL = URL.createObjectURL(new Blo
 
 let activeWorkers = [];
 let stopFlag = false;
-function killWorkers(){ activeWorkers.forEach(w => { try{ w.terminate(); }catch(e){} }); activeWorkers = []; }
+/** Stop every background thread and wait until each has really stopped. terminate() alone isn't enough: Chrome lets a busy
+    thread run for about 2 more seconds, which slowed down the next test. So ask first (threads look for the message every
+    50 ms or so), and terminate once they answer, or after 1 second if one doesn't. */
+async function killWorkers(){
+  const ws = activeWorkers; activeWorkers = [];
+  await Promise.all(ws.map(w => new Promise(res => { const t = setTimeout(res, 1000), done = () => { clearTimeout(t); res(); };
+    try { w.onmessage = ev => { if (ev.data && ev.data.stopped) done(); }; w.onerror = ev => { ev && ev.preventDefault && ev.preventDefault(); done(); }; w.postMessage({ stop: true }); } catch(e) { done(); } })));
+  ws.forEach(w => { try { w.terminate(); } catch(e) {} });
+}
 
 /** Start `count` workers running `test`. Returns a meter: snap() gives each thread's latest {c: units done, t: its own clock},
     error() any failure reported after start-up, modes the method each thread reported (RAM read: "wasm" or "js").
@@ -443,6 +454,20 @@ function bestRateBetween(a, b){
   for (let i=0;i<a.length;i++) if (a[i] && b[i] && b[i].t > a[i].t) r = Math.max(r, (b[i].c - a[i].c) / ((b[i].t - a[i].t) / 1000));
   return r;
 }
+/* Scoring: a test is split into readings of about a quarter of a second, and the score is the average of the faster half.
+   Anything else running on the device can only slow a test down, so the slower half is where interruptions end up. */
+const READING_MS = 250;
+const topHalf = v => { const s = v.slice().sort((a, b) => b - a); return avg(s.slice(0, Math.ceil(s.length / 2))); };
+/** {rate, dip} from readings; dip is how far the plain average falls below the rate (0.1 = 10%): high means the speed wasn't steady. */
+const fromReadings = v => { const rate = topHalf(v); return { rate, dip: rate > 0 ? 1 - avg(v) / rate : 0 }; };
+/** Work out the rate from a series of snapshots: all threads together, or the fastest single thread. */
+function measured(snaps, best){
+  const a = snaps[0], z = snaps[snaps.length-1], rows = [];
+  for (let k=1; k<snaps.length; k++) { const p = snaps[k-1], q = snaps[k]; if (q.every((x, i) => x && p[i] && x.t > p[i].t)) rows.push(q.map((x, i) => (x.c - p[i].c) / ((x.t - p[i].t) / 1000))); }
+  if (rows.length < 4) return { rate: best ? bestRateBetween(a, z) : rateBetween(a, z), dip: 0 };   // very short test, or far more threads than cores
+  if (!best) return fromReadings(rows.map(r => r.reduce((x, y) => x + y, 0)));
+  return a.map((_, i) => fromReadings(rows.map(r => r[i]))).reduce((x, y) => y.rate > x.rate ? y : x);
+}
 async function waitMs(ms, onTick, check){
   const t0 = performance.now();
   while (performance.now() - t0 < ms) {
@@ -452,19 +477,19 @@ async function waitMs(ms, onTick, check){
   }
 }
 /** Run `count` threads of `test`: warm up, then measure. Returns units per second (all threads, or the fastest one with opts.best).
-    If opts.info is an object, it receives the threads' reported methods (opts.info.modes). */
+    If opts.info is an object, it receives the threads' reported methods (modes) and how unsteady the speed was (dip). */
 async function runCpu(count, test, warmMs, measureMs, onProgress, opts){
   try {
     const meter = await startWorkers(count, test, opts);
     const t0 = performance.now(), prog = () => onProgress && onProgress(Math.min(1, (performance.now()-t0)/(warmMs+measureMs)));
     await waitMs(warmMs, prog, meter.error);
-    const a = meter.snap();
-    await waitMs(measureMs, prog, meter.error);
-    const b = meter.snap();
+    const n = Math.max(1, Math.round(measureMs / READING_MS)), tM = performance.now(), snaps = [meter.snap()];
+    for (let k=1; k<=n; k++) { await waitMs(tM + measureMs*k/n - performance.now(), prog, meter.error); snaps.push(meter.snap()); }
     const err = meter.error(); if (err) throw err;
-    if (opts && opts.info) opts.info.modes = meter.modes;
-    return opts && opts.best ? bestRateBetween(a, b) : rateBetween(a, b);
-  } finally { killWorkers(); }
+    const m = measured(snaps, opts && opts.best);
+    if (opts && opts.info) { opts.info.modes = meter.modes; opts.info.dip = m.dip; }
+    return m.rate;
+  } finally { await killWorkers(); }
 }
 
 /* ---------- RAM ---------- */
@@ -484,11 +509,15 @@ let ramWasmOk = false;
 try { ramWasmOk = typeof WebAssembly === "object" && WebAssembly.validate(RAM_WASM); } catch(e) {}
 const RAM_WORKER_SRC = `
 const WASM=Uint8Array.from(atob("${RAM_WASM_B64}"),ch=>ch.charCodeAt(0));
-let sink=0, mode="", crashAt=0;
+let sink=0, mode="", crashAt=0, halt=false; const ch=new MessageChannel();
+// Run slice() over and over; between slices (about 50 ms each) the thread can receive the message that stops it.
+function run(slice){ ch.port1.onmessage=()=>{ if(halt)return; try{ slice(); }catch(err){ failed(err); return; } ch.port2.postMessage(0); }; ch.port2.postMessage(0); }
 function report(c,t){ if(crashAt && t>crashAt) throw new Error("test crash"); postMessage({c:c,t:t,s:sink&1,mode:mode}); }
 function noMem(d){ postMessage({err:"not enough free memory for a "+Math.round(d.bytes/1048576)+" MB test block", alloc:true}); }
+function failed(err){ postMessage({err:"RAM test thread failed: "+(err&&err.message||err)}); }
 onmessage=e=>{
   const d=e.data;
+  if(d.stop){ halt=true; ch.port1.onmessage=null; postMessage({stopped:true}); return; }
   if(d.crashForTest==="start") throw new Error("test crash");   // test hooks: an uncaught crash, or one mid-run
   if(d.crashForTest==="mid") crashAt=performance.now()+1000;
   try{
@@ -518,25 +547,26 @@ onmessage=e=>{
         for(let i=k-1;i>k0;i--){ const j=k0+rnd(i-k0+1),x=perm[i]; perm[i]=perm[j]; perm[j]=x; } }
       for(let i=0;i<lines;i++) a[perm[i]*LINE]=perm[(i+1)%lines]*LINE;
       perm=null; order=null;
-      let idx=0,c=0,last=performance.now(); report(0,last);
-      for(;;){ for(let k=0;k<20000;k++) idx=a[idx]; c+=20000; sink+=idx; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+      let at=0,c=0,last=performance.now(); report(0,last);
+      run(()=>{ let idx=at; for(;;){ for(let k=0;k<20000;k++) idx=a[idx]; c+=20000; sink+=idx; const now=performance.now(); if(now-last>=50){at=idx;report(c,now);last=now;return;} } });
+      return;
     }
     const f=new Float64Array(buf); f.fill(1.5);   // write once so the memory is really allocated
     const CH=Math.min(f.length, 524288);          // work in 4 MB pieces
     let pos=0,c=0,last=performance.now(); report(0,last);
     if(d.test==="read" && wasm){
       const end=f.length*8, CB=CH*8;
-      for(;;){ const e2=Math.min(pos+CB,end); sink+=wasm.read(pos,e2); c+=e2-pos; pos=e2>=end?0:e2; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+      run(()=>{ for(;;){ const e2=Math.min(pos+CB,end); sink+=wasm.read(pos,e2); c+=e2-pos; pos=e2>=end?0:e2; const now=performance.now(); if(now-last>=50){report(c,now);last=now;return;} } });
     } else if(d.test==="read"){
-      for(;;){ let s0=0,s1=0,s2=0,s3=0; const end=Math.min(pos+CH,f.length); for(let i=pos;i<end;i+=4){s0+=f[i];s1+=f[i+1];s2+=f[i+2];s3+=f[i+3];} sink+=s0+s1+s2+s3; c+=(end-pos)*8; pos=end>=f.length?0:end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+      run(()=>{ for(;;){ let s0=0,s1=0,s2=0,s3=0; const end=Math.min(pos+CH,f.length); for(let i=pos;i<end;i+=4){s0+=f[i];s1+=f[i+1];s2+=f[i+2];s3+=f[i+3];} sink+=s0+s1+s2+s3; c+=(end-pos)*8; pos=end>=f.length?0:end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;return;} } });
     } else if(d.test==="write"){
-      let v=0; for(;;){ const end=Math.min(pos+CH,f.length); f.fill(v++,pos,end); c+=(end-pos)*8; pos=end>=f.length?0:end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+      let v=0; run(()=>{ for(;;){ const end=Math.min(pos+CH,f.length); f.fill(v++,pos,end); c+=(end-pos)*8; pos=end>=f.length?0:end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;return;} } });
     } else {
       const half=(f.length/2)|0, H=Math.min(CH,half), A=f.subarray(0,half), B=f.subarray(half,half*2); let dir=0;
-      for(;;){ const end=Math.min(pos+H,half); (dir?A:B).set((dir?B:A).subarray(pos,end),pos); c+=(end-pos)*16; pos=end>=half?(dir^=1,0):end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;} }
+      run(()=>{ for(;;){ const end=Math.min(pos+H,half); (dir?A:B).set((dir?B:A).subarray(pos,end),pos); c+=(end-pos)*16; pos=end>=half?(dir^=1,0):end; const now=performance.now(); if(now-last>=50){report(c,now);last=now;return;} } });
     }
   }catch(err){
-    if(err instanceof RangeError) noMem(d); else postMessage({err:"RAM test thread failed: "+(err&&err.message||err)});
+    if(err instanceof RangeError) noMem(d); else failed(err);
   }
 };
 postMessage({ready:true});
@@ -563,7 +593,7 @@ async function runRamTest(count, test, total, L, onProgress){
     try {
       const rate = await runCpu(count, test, L.warm, test === "lat" ? L.meas : L.meas*0.6, onProgress,
         { url: getRamWorkerURL(), msg: Object.assign({ bytes: per, wasm: ramWasmOk }, ramTestHooks), waitMs: 20000, best: test === "lat", info });
-      return { rate, bytes: per * count, reduced: per < fullPer, slow: test === "read" && (!ramWasmOk || (info.modes || []).some(m => m === "js")) };
+      return { rate, dip: info.dip || 0, bytes: per * count, reduced: per < fullPer, slow: test === "read" && (!ramWasmOk || (info.modes || []).some(m => m === "js")) };
     } catch(e) {
       const next = perThread(per * count / 2, count);
       if (!e.alloc || next >= per || next * count < 32*MB) throw e;   // nothing smaller left to try
@@ -582,8 +612,9 @@ async function benchRam(progBase, progSpan){
   let latRate = 0;
   for (let i=0;i<steps.length;i++){
     const [t, name, count] = steps[i];
-    $("benchStatus").textContent = `RAM: ${name}` + (t === "lat" ? "…" : ` on ${n} thread${n>1?"s":""}…`);
-    const r = await runRamTest(count, t, t === "lat" ? sz.lat : sz.bw, L, p => $("benchProg").style.width = (100*(progBase + progSpan*(i+p)/steps.length))+"%");
+    $("benchStatus").textContent = roundText + `RAM: ${name}` + (t === "lat" ? "…" : ` on ${n} thread${n>1?"s":""}…`);
+    const r = await runRamTest(count, t, t === "lat" ? sz.lat : sz.bw, L, p => setProg(progBase + progSpan*(i+p)/steps.length));
+    if (t !== "lat") noteDip("RAM " + name, r.dip);
     const mb = Math.round(r.bytes / MB);
     if (t === "lat") { latRate = Math.max(latRate, r.rate); res.latMB = Math.min(res.latMB || Infinity, mb); if (r.reduced) res.latReduced = true; }
     else { res[t] = r.rate / 1e9; res.mb = Math.min(res.mb || Infinity, mb); if (r.reduced) res.reduced = true; if (r.slow) res.slowRead = true; }
@@ -698,16 +729,18 @@ async function pump(submit, onDone, shouldStop){
     q.push(submit());
   }
 }
-/** Measure sustained throughput (work per second) over `ms`, ignoring the first `warmMs`. */
-async function measurePump(k, warmMs, ms, onProgress){
-  const t0 = performance.now(); let tA = 0, work = 0, tLast = 0;
+/** Measure throughput (work per second) over `ms`, ignoring the first `warmMs`; scored from short readings like the CPU tests. */
+async function measurePump(k, warmMs, ms, onProgress, onDip){
+  const t0 = performance.now(); let tA = 0, work = 0, tLast = 0, wT = 0, wWork = 0; const reads = [];
   await k.pump((w, t) => {
     if (t - t0 < warmMs) return;
-    if (!tA) { tA = t; return; }            // first batch after warm-up only marks the start time
-    work += w; tLast = t;
+    if (!tA) { tA = wT = t; return; }            // first batch after warm-up only marks the start time
+    work += w; tLast = t; wWork += w;
+    if (t - wT >= READING_MS) { reads.push(wWork / ((t - wT) / 1000)); wT = t; wWork = 0; }
   }, () => { onProgress && onProgress(Math.min(1, (performance.now()-t0)/(warmMs+ms))); return stopFlag || (performance.now() - t0 >= warmMs + ms && tLast > tA); });
   if (stopFlag) throw new Error("stopped");
-  return tLast > tA ? work / ((tLast - tA) / 1000) : 0;
+  if (reads.length < 4) return tLast > tA ? work / ((tLast - tA) / 1000) : 0;
+  const m = fromReadings(reads); if (onDip) onDip(m.dip); return m.rate;
 }
 async function makeCopyKernel(g){
   const d = g.device, lost = lostGuard(d);
@@ -759,8 +792,25 @@ function renderScores(){
   $("scoreTip").textContent = base ? `Percentages compare with ${name}, your baseline in Results. Above 100% is better, including for latency.`
     : "The reference core is one core of a cloud server, which scores about 1,000. To compare with another device, set a baseline in Results.";
 }
+let lastProg = 0;
+/** Move the progress bar (0-1), at most 4 times a second: redrawing it takes processor and graphics time away from the test. */
+function setProg(x){ const t = performance.now(); if (t - lastProg < 250) return; lastProg = t; $("benchProg").style.width = (100*(progFrom + progPart*x)) + "%"; }
+let roundText = "", progFrom = 0, progPart = 1;   // with several rounds, which part of the bar the current round fills
+const steadiness = {};   // test name -> how unsteady each round was
+const noteDip = (name, dip) => { (steadiness[name] = steadiness[name] || []).push(dip || 0); };
 let runLens = null;   // fixed at the start of each run so every stage uses the same length
-function benchLens(){ return runLens || ($("benchLen").value === "quick" ? {warm:700, meas:2500, gpu:3000} : {warm:1200, meas:5000, gpu:6000}); }
+function benchLens(){ return runLens || ($("benchLen").value === "quick" ? {warm:700, meas:2500, gpu:3000, rounds:1} : {warm:1200, meas:5000, gpu:6000, rounds: $("benchLen").value === "precise" ? 3 : 1}); }
+const METHOD = 2;   // how benchmarks are measured; 2 = threads fully stopped between tests, scored from the faster readings
+const median = v => { const s = v.slice().sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m-1] + s[m]) / 2; };
+/** Combine several rounds of one test: the middle value of each figure; warnings from any round are kept. */
+function combineRounds(w, list){
+  if (list.length === 1) return list[0];
+  const out = Object.assign({}, ...list), keys = w === "ram" ? ["read","write","copy","latency"] : w === "gpu" ? ["gflops","gbps"] : ["int","float","mem"];
+  keys.forEach(k => out[k] = median(list.map(x => x[k])));
+  if (w === "ram") { out.mb = Math.min(...list.map(x => x.mb)); out.latMB = Math.min(...list.map(x => x.latMB)); }
+  if (w === "single" || w === "multi") out.score = geomean(["int","float","mem"].map(k => out[k]));
+  return out;
+}
 
 async function benchCpu(kind, progBase, progSpan){
   const L = benchLens();
@@ -770,30 +820,34 @@ async function benchCpu(kind, progBase, progSpan){
   const names = {int:"whole-number maths", float:"decimal maths", mem:"memory access"};
   for (let i=0;i<tests.length;i++){
     const t = tests[i];
-    $("benchStatus").textContent = `CPU ${kind}-core: ${names[t]} on ${n} thread${n>1?"s":""}…`;
-    const r = await runCpu(n, t, L.warm, L.meas, p => $("benchProg").style.width = (100*(progBase + progSpan*(i+p)/tests.length))+"%");
-    res[t] = r * SCALE[t];
-    await sleep(300);
+    $("benchStatus").textContent = roundText + `CPU ${kind}-core: ${names[t]} on ${n} thread${n>1?"s":""}…`;
+    // Single-core runs on two fresh threads and keeps the faster: the system may put a lone thread on a slow efficiency core.
+    const tries = kind === "single" ? 2 : 1; let top = 0, dip = 0;
+    for (let k=0; k<tries; k++) { const info = {};
+      const r = await runCpu(n, t, tries > 1 ? L.warm*0.7 : L.warm, L.meas/tries, p => setProg(progBase + progSpan*(i+(k+p)/tries)/tests.length), { info });
+      if (r > top) { top = r; dip = info.dip; }
+      await sleep(200); }
+    res[t] = top * SCALE[t]; noteDip(`CPU ${kind}-core`, dip);
   }
   res.score = geomean(tests.map(t => res[t]));
   return res;
 }
 async function benchGpu(progBase, progSpan){
-  $("benchStatus").textContent = "GPU: starting WebGPU…";
+  $("benchStatus").textContent = roundText + "GPU: starting WebGPU…";
   const g = await initGpu();
   if (!g) throw new Error(gpuError);
   const L = benchLens();
   let gflops, gbps;
   const k = await makeFmaKernel(g);
   try {
-    $("benchStatus").textContent = "GPU: calibrating…";
+    $("benchStatus").textContent = roundText + "GPU: calibrating…";
     await k.tune();
-    $("benchStatus").textContent = "GPU: compute speed…";
-    gflops = await measurePump(k, 500, L.gpu, p => $("benchProg").style.width = (100*(progBase + progSpan*0.6*p))+"%") / 1e9;
+    $("benchStatus").textContent = roundText + "GPU: compute speed…";
+    gflops = await measurePump(k, 500, L.gpu, p => setProg(progBase + progSpan*0.6*p), d => noteDip("GPU compute", d)) / 1e9;
   } finally { k.destroy(); }
-  $("benchStatus").textContent = "GPU: memory copy speed…";
+  $("benchStatus").textContent = roundText + "GPU: memory copy speed…";
   const c = await makeCopyKernel(g);
-  try { await c.tune(); gbps = await measurePump(c, 300, L.gpu*0.5, p => $("benchProg").style.width = (100*(progBase + progSpan*(0.6+0.4*p)))+"%") / 1e9; }
+  try { await c.tune(); gbps = await measurePump(c, 300, L.gpu*0.5, p => setProg(progBase + progSpan*(0.6+0.4*p)), d => noteDip("GPU memory copy", d)) / 1e9; }
   finally { c.destroy(); }
   const out = { gflops, gbps, name: gpuName(g) }; if (isSoftGpu(g.adapter, g.info)) out.soft = true; return out;
 }
@@ -802,33 +856,35 @@ async function runBench(which){
   setBusy("bench"); stopFlag = false; $("benchNotes").innerHTML = "";
   runLens = null; runLens = benchLens(); checkSlowJs();
   const plan = which === "all" ? ["single","multi","ram","gpu"] : [which];
-  const span = 1/plan.length;
+  const span = 1/plan.length, rounds = runLens.rounds;
   const notes = [];
-  const saved = { type:"benchmark" };
-  let skipped = 0;
+  const saved = { type:"benchmark", len: $("benchLen").value, method: METHOD };
+  const got = {}, failed = {};
+  Object.keys(steadiness).forEach(k => delete steadiness[k]);
   const keep = () => { if (hiddenDuringRun) saved.hidden = true; if (slowJs && (saved.single || saved.multi)) saved.slow = true; const any = !!(saved.single || saved.multi || saved.ram || saved.gpu); if (any) saveResult(saved); return any; };
   try {
-    for (let i=0;i<plan.length;i++){
-      const w = plan[i];
+    for (let q=0;q<rounds;q++) for (let i=0;i<plan.length;i++){
+      const w = plan[i]; if (failed[w]) continue;
+      progFrom = q/rounds; progPart = 1/rounds; roundText = rounds > 1 ? `Round ${q+1} of ${rounds} · ` : "";
       try {
-        if (w === "gpu") { lastScores.gpu = await benchGpu(i*span, span); saved.gpu = lastScores.gpu; }
-        else if (w === "ram") { lastScores.ram = await benchRam(i*span, span); saved.ram = lastScores.ram; }
-        else { lastScores[w] = await benchCpu(w, i*span, span); saved[w] = lastScores[w]; }
+        const x = w === "gpu" ? await benchGpu(i*span, span) : w === "ram" ? await benchRam(i*span, span) : await benchCpu(w, i*span, span);
+        (got[w] = got[w] || []).push(x); lastScores[w] = saved[w] = combineRounds(w, got[w]);
       } catch(e) {
         if (e.message === "stopped") throw e;
-        skipped++;
-        if (w === "gpu") { lastScores.gpu = null; notes.push(["bad", "GPU test skipped: " + e.message]); }
-        else if (w === "ram") { killWorkers(); lastScores.ram = null; notes.push(["bad", "RAM test skipped: " + e.message.replace(/\.$/, "") + "."]); }
-        else throw e;
+        if (w !== "gpu" && w !== "ram") throw e;
+        failed[w] = true; if (w === "ram") await killWorkers();
+        const had = !!got[w]; if (!had) lastScores[w] = null;
+        notes.push(["bad", `${w === "gpu" ? "GPU" : "RAM"} test ${had ? `stopped after round ${q}` : "skipped"}: ${e.message.replace(/\.$/, "")}.`]);
       }
       renderScores();
     }
+    const skipped = plan.filter(w => !got[w]).length;
     const allSkipped = skipped === plan.length;
     $("benchProg").style.width = allSkipped ? "0" : "100%";
     $("benchStatus").textContent = allSkipped ? "Skipped (see the note below)." : "Done." + (hiddenDuringRun ? " (Tab was hidden during the run, so results may be low.)" : "");
     keep();
   } catch(e) {
-    killWorkers();
+    await killWorkers();
     const kept = e.message !== "stopped" && keep();   // stopping on purpose saves nothing; a failure keeps the tests that finished
     $("benchStatus").textContent = e.message === "stopped" ? "Stopped." : "Error: " + e.message.replace(/\.$/, "") + "." + (kept ? " The tests that finished were saved." : "");
   }
@@ -839,6 +895,8 @@ async function runBench(which){
   if (ram && ram.slowRead) notes.push(["info", ramWasmOk ? "The browser wouldn't give the fast read routine enough memory on some threads, so they used a slower method and RAM read speed may be understated." : "This browser doesn't support the fast read routine (WebAssembly SIMD), so RAM read speed may be understated."]);
   if (saved.slow) notes.unshift(["bad", "JavaScript optimisation seems to be off in this browser, so the CPU scores are far too low. The saved result is marked \"slow browser\". See the settings list above."]);
   if (saved.gpu && saved.gpu.soft) notes.push(["bad", "The GPU test ran in software on the processor, not on a graphics chip, so it's far too low. Turn on graphics acceleration in the browser's settings. The saved result is marked \"software graphics\"."]);
+  const uneven = Object.entries(steadiness).filter(([, v]) => median(v) > 0.1).map(([k]) => k);
+  if (uneven.length && Object.keys(got).length) { notes.push(["info", `The speed wasn't steady during: ${uneven.join(", ")}. Something else may be using the device, or it's slowing down from heat. Close other apps, let it cool for a minute and run it again.`]); }
   const tn = threadNote(saved, reportedThreads); if (tn) notes.push(["info", tn]);
   $("benchNotes").innerHTML = notes.map(([c,t]) => `<div class="note ${c}">${esc(t)}</div>`).join("");
   runLens = null;
@@ -983,7 +1041,7 @@ async function runStress(){
   } catch(e) {
     $("stressStatus").textContent = e.message === "stopped" ? "Stopped." : "Error: " + e.message;
   }
-  gpuStop = true; killWorkers();
+  gpuStop = true; await killWorkers();
   if (gpuDone) await Promise.race([gpuDone, sleep(5000)]);   // never let a stuck GPU keep the page busy
   if (kernel) try { kernel.destroy(); } catch(e) {}
   drawStress(); stressSummary(true);
@@ -1028,6 +1086,8 @@ function cleanResult(r){
     device: { name: str(r.device.name, 60), os: str(r.device.os, 40), browser: str(r.device.browser, 40), threads: num(r.device.threads, 1, 4096), gpu: str(r.device.gpu, 200) } };
   if (r.hidden === true) out.hidden = true;
   if (r.slow === true) out.slow = true;
+  if (r.type === "benchmark" && num(r.method, 2, 99) != null) out.method = r.method;
+  if (r.type === "benchmark" && ["quick", "std", "precise"].includes(r.len)) out.len = r.len;
   if (r.type === "benchmark") {
     const single = cleanCpu(r.single), multi = cleanCpu(r.multi);
     const gpu = (r.gpu && typeof r.gpu === "object" && num(r.gpu.gflops) != null && num(r.gpu.gbps) != null) ? { gflops: r.gpu.gflops, gbps: r.gpu.gbps, name: str(r.gpu.name, 200) } : null;
@@ -1047,6 +1107,7 @@ function cleanResult(r){
 }
 /** Short warnings shown beside a saved result: [label, explanation]. */
 function flags(r){ const a = [], m = r.ram || {};
+  if (r.type === "benchmark" && !r.method) a.push(["older scoring", "Measured by version 1.2.0 or earlier, which could read too low, by up to about a third in Quick mode. Run it again for a fair comparison"]);
   if (r.hidden) a.push(["tab was hidden", "The tab was hidden during the test, so figures may be too low"]);
   if (r.slow) a.push(["slow browser", "JavaScript optimisation seemed to be off, so CPU figures are far too low"]);
   if (r.gpu && r.gpu.soft) a.push(["software graphics", "The GPU test ran on the processor, not a graphics chip"]);
@@ -1072,6 +1133,7 @@ let resSort = (() => { const v = store.get("resSort", null), ok = x => x && type
 // The baseline result (its date and device name). Kept in memory so it works even when the browser won't save.
 let baselineKey = String(store.get("baseline", "") || "");
 function setBaseline(k){ baselineKey = k; store.set("baseline", k); }
+const LEN_NAME = { quick: "Quick", precise: "Precise" };   // Standard isn't labelled
 const WHAT_NAME = { cpu: "CPU", gpu: "GPU", both: "CPU + GPU" };
 const BENCH_COLS = [   // value, decimals, first-click direction (-1 = high first), starts a column group, sub-line
   { key: "single", l: "Single-core", w2: true, get: r => r.single && r.single.score, d: 0, first: -1, gs: true },
@@ -1122,7 +1184,7 @@ function renderResults(){
   // A sortable heading: a button inside the cell, with an arrow on the column the table is sorted by.
   const th = (table, key, label, cls = "", attrs = "") => { const st = resSort[table], on = st.key === key, [title, unit] = label.split("<br>");
     return `<th class="sort${on ? " on" : ""}${cls ? " " + cls : ""}"${attrs}${on ? ` aria-sort="${st.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${table}:${key}" title="Sort by this column">${title}${on ? `<span class="arr">${st.dir < 0 ? "▼" : "▲"}</span>` : ""}${unit ? "<br>" + unit : ""}</button></th>`; };
-  const dateCell = r => { const d = new Date(r.date); return `<td class="small date">${esc(DATE_FMT.format(d))}<span class="sep"> · </span><br><span class="muted">${esc(TIME_FMT.format(d))}</span></td>`; };
+  const dateCell = r => { const d = new Date(r.date); return `<td class="small date">${esc(DATE_FMT.format(d))}<span class="sep"> · </span><br><span class="muted">${esc(TIME_FMT.format(d))}${LEN_NAME[r.len] ? " · " + LEN_NAME[r.len] : ""}</span></td>`; };
   const devCell = (r, isBase, baseBtn) => `<td class="small dev stick"><span class="devhead"><b>${esc(r.device.name || "(unnamed)")}</b>${baseBtn
       ? `<button type="button" class="basebtn${isBase ? " on" : ""}" data-base="${esc(isBase ? "" : baseKey(r))}" aria-pressed="${isBase}" title="${isBase ? "Stop comparing" : "Compare every other result with this one"}">${isBase ? "Baseline" : "Set baseline"}</button>` : ""}</span><br><span class="muted">${esc([r.device.os, r.device.browser, r.device.threads ? r.device.threads + " thr" : ""].filter(Boolean).join(" · "))}${r.device.gpu ? "<br>" + esc(r.device.gpu) : ""}</span>${flags(r).length ? "<br>" + flags(r).map(([t, why]) => `<span class="flag" title="${esc(why)}">${esc(t)}</span>`).join("") : ""}</td>`;
   const delCell = i => `<td class="del"><button class="btn small" data-del="${i}" title="Delete this result" aria-label="Delete this result">✕</button></td>`;
@@ -1178,7 +1240,7 @@ function renderResults(){
 let undoItem = null, undoTimer = 0;
 function hideUndo(){ undoItem = null; clearTimeout(undoTimer); $("toast").classList.remove("on"); }
 function offerUndo(r, base){ if (!r) return; undoItem = { r, base }; $("toastMsg").textContent = `Deleted ${r.device.name || "(unnamed)"}.`; $("toast").classList.add("on"); clearTimeout(undoTimer); undoTimer = setTimeout(hideUndo, 12000); }
-$("undoDel").onclick = () => { if (!undoItem) return; const { r, base } = undoItem, a = allResults(); a.push(r); a.sort((x, y) => y.date.localeCompare(x.date)); setResults(a); if (base) setBaseline(base); hideUndo(); renderResults();
+$("undoDel").onclick = () => { if (!undoItem) return; const { r, base } = undoItem, a = allResults(); if (!a.some(x => x.date === r.date && JSON.stringify(x.device) === JSON.stringify(r.device))) a.push(r); /* it may have been imported again meanwhile */ a.sort((x, y) => y.date.localeCompare(x.date)); setResults(a); if (base) setBaseline(base); hideUndo(); renderResults();
   const b = $("tab-results").querySelector(`[data-del="${allResults().findIndex(x => x.date === r.date && x.device.name === r.device.name)}"]`); if (b) b.focus(); };
 let flashTimer = 0;
 function flash(t){ $("resMsg").textContent = t; clearTimeout(flashTimer); flashTimer = setTimeout(() => $("resMsg").textContent = "", Math.max(4000, t.length * 80)); }

@@ -311,6 +311,24 @@ try {
     const first = () => document.querySelector("#resTable tbody tr b").textContent; const best = first(); document.querySelector("[data-sortrev=bench]").click();
     return ok && cards && best === "B" && first() === "A"; }), "phone results are cards with working sort and delete buttons, and no tab overflows");
   await syd.close();
+  // Threads really stop between tests (they answer the stop message), so one test can't slow down the next.
+  check(await page.evaluate(async () => { const slow = []; stopFlag = false;
+    for (const t of ["int", "mem", "read", "readjs", "write", "copy", "lat"]) { const ram = !["int", "mem"].includes(t), msg = { bytes: 32*MB, wasm: t === "read" };
+      await startWorkers(2, t.replace("js", ""), ram ? { url: getRamWorkerURL(), msg, waitMs: 20000 } : {}); await sleep(150); const t0 = performance.now(); await killWorkers(); if (performance.now() - t0 > 700) slow.push(t); }
+    return slow.join(); }) === "", "background threads stop promptly after every kind of test");
+  // Scoring ignores brief interruptions and reports how unsteady the speed was; rounds are combined by their middle value.
+  check(await page.evaluate(() => { const snaps = rates => { let c = 0; return [[{ c: 0, t: 0 }, { c: 0, t: 0 }]].concat(rates.map((x, i) => { c += x/4; return [{ c, t: (i+1)*250 }, { c: c*2, t: (i+1)*250 }]; })); };
+    const even = measured(snaps(Array(12).fill(100))), hit = measured(snaps([100,100,20,100,100,100,10,100,100,100,100,30])), one = measured(snaps(Array(12).fill(100)), true);
+    const m = combineRounds("ram", [{ read: 10, write: 5, copy: 7, latency: 90, mb: 512, latMB: 256 }, { read: 30, write: 6, copy: 9, latency: 80, mb: 256, latMB: 256, reduced: true }, { read: 20, write: 4, copy: 8, latency: 100, mb: 512, latMB: 256 }]);
+    return Math.abs(even.rate - 300) < 0.01 && even.dip < 0.001 && Math.abs(hit.rate - 300) < 0.01 && hit.dip > 0.1 && Math.abs(one.rate - 200) < 0.01 && m.read === 20 && m.write === 5 && m.latency === 90 && m.mb === 256 && m.reduced; }),
+    "scoring ignores brief interruptions, and rounds are combined by the middle value");
+  check(await page.evaluate(async () => { const o = [benchCpu, benchRam, benchGpu], was = allResults(), ls = lastScores; let n = 0, g = 0; const seen = []; setResults([]);
+    try { benchCpu = async k => { n++; const v = [100, 300, 200][Math.floor((n-1)/2)]; noteDip("CPU " + k, k === "multi" ? 0.3 : 0.01); seen.push(roundText); return { int: v, float: v, mem: v, score: v, threads: 1 }; };
+      benchRam = async () => ({ read: 1, write: 1, copy: 1, latency: 1, mb: 1, latMB: 1, threads: 1 }); benchGpu = async () => { if (++g > 1) throw new Error("test reset"); return { gflops: 5, gbps: 5, name: "" }; };
+      $("benchLen").value = "precise"; await runBench("all"); const r = allResults()[0], notes = $("benchNotes").textContent; renderResults();
+      return n === 6 && g === 2 && Math.abs(r.single.score - 200) < 1e-6 && r.gpu.gflops === 5 && r.len === "precise" && r.method === METHOD && seen[5].startsWith("Round 3 of 3") && /GPU test stopped after round 1/.test(notes) && /wasn't steady during: CPU multi\./.test(notes) && $("resTable").textContent.includes("Precise") && $("benchProg").style.width === "100%"; }
+    finally { [benchCpu, benchRam, benchGpu] = o; $("benchLen").value = "quick"; setResults(was); lastScores = ls; renderScores(); } }), "Precise runs three rounds, keeps the middle scores, survives a late GPU failure and says when the speed wasn't steady");
+  check(await page.evaluate(() => { const d = { type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, single: { score: 5 } }; return flags(cleanResult(d))[0][0] === "older scoring" && flags(cleanResult({ ...d, method: 2 })).length === 0; }), "results from older versions are marked");
   // Undo puts back a deleted result, including its place as baseline.
   check(await page.evaluate(() => { const was = allResults(), mk = (n, d) => ({ type: "benchmark", date: d, device: { name: n, os: "b", browser: "c" }, single: { score: 900 } });
     try { document.querySelector("button[data-tab=results]").click(); setResults([mk("A", "2026-03-02T00:00:00.000Z"), mk("B", "2026-03-01T00:00:00.000Z")]); setBaseline("2026-03-02T00:00:00.000Z|A"); renderResults();
@@ -326,8 +344,8 @@ try {
   check(await page.evaluate(() => { document.querySelector("button[data-tab=stress]").click(); const at = v => { stress = { cpu: Array(40).fill(100).concat(Array(20).fill(v)), gpu: [], elapsed: 60, dur: 60, what: "cpu" }; drawStress(); return $("chartScale").textContent; };
     const mild = at(90), deep = at(30); stressSummary(true); const end = $("stressGrid").textContent.includes("CPU at end"); stressSummary(false); return mild.includes("starts at 50%") && deep === "" && end && $("stressGrid").textContent.includes("CPU now"); }), "stress graph zooms in for mild drops and shows the full scale for deep ones");
   // Warning marks survive saving and importing, and software graphics is recognised (this test browser uses it).
-  check(await page.evaluate(() => { const c = cleanResult({ type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, slow: true, hidden: true, single: { score: 5 }, ram: { read: 5, latency: 9, reduced: true, slowRead: true }, gpu: { gflops: 1, gbps: 1, soft: true } });
-    const bad = cleanResult({ type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, slow: "<b>", single: { score: 5 } });
+  check(await page.evaluate(() => { const c = cleanResult({ type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, method: 2, slow: true, hidden: true, single: { score: 5 }, ram: { read: 5, latency: 9, reduced: true, slowRead: true }, gpu: { gflops: 1, gbps: 1, soft: true } });
+    const bad = cleanResult({ type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, method: 2, slow: "<b>", single: { score: 5 } });
     return flags(c).map(f => f[0]).join() === "tab was hidden,slow browser,software graphics,smaller RAM block,slow RAM read" && flags(bad).length === 0; }), "saved results keep their warning marks");
   if (hasGpu) check(scores.gpu.soft === true, "software graphics is recognised");
   // Slow mode: not flagged normally; flagged, warned about and saved when JavaScript optimisation is off.
