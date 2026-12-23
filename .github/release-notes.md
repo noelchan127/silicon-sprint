@@ -1,9 +1,20 @@
 ## Next release (not released yet; merge into the new version's notes and remove this heading and the 1.2.0 notes when releasing)
 
 ### New
-- Benchmark tab: a note that browser settings can change scores (energy saver, JavaScript optimisation and graphics acceleration), with where to find each one.
+- **Slow browser warning:** if the browser's JavaScript optimisation is turned off (a security setting that can cut CPU scores by 90% or more), the page warns you before you run anything.
+- **Warning marks on saved results:** results are marked if the browser was in slow mode, the GPU test ran in software, the RAM test used a smaller block or slower method, or the tab was hidden.
+- **Scores mean something:** CPU scores show how they compare with the reference core, or every figure compares with your baseline if you've set one.
+- **Undo** after deleting a result.
+- Benchmark tab: a list of browser settings that can change scores, with where to find each one.
 
 ### Improved
+- Benchmark tab reorganised: Run all and the scores come first, single tests are on their own row, and Stop only appears during a run.
+- On phones and narrow windows, results are shown as cards with a sort menu instead of a wide table.
+- Stress test: the graph zooms in on 50-120% for mild drops (and says so), the verdict is above the graph, and there's one clear safety note.
+- The "running on battery" warning also shows on the Benchmark tab.
+- Results: a star marks the best of each figure, so green now only means "better than the baseline".
+- New look: logo in the header, a colour each for CPU, RAM and GPU, a sun/moon theme button, a quieter Delete all button, and easier-to-read button and text colours.
+- About: links first, with the technical details folded away.
 - The header is much smaller on phones, and no longer stays pinned on short (landscape) screens.
 - Menus, scroll bars and other browser-drawn parts now match the dark theme.
 - The theme switches with your device while the page is open, until you pick one.

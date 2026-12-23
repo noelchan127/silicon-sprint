@@ -13,7 +13,7 @@ await p.evaluate(dev0 => {
   gpuInfoText = "nvidia · ampere"; renderDevInfo(); $("devName").value = "Desktop";
   lastScores = { single: { score: 1930, int: 1985, float: 2104, mem: 1720, threads: 1 }, multi: { score: 12840, int: 13410, float: 14020, mem: 11230, threads: 12 },
     ram: { read: 38.1, write: 22.7, copy: 40.3, latency: 82.4 }, gpu: { gflops: 15200, gbps: 380.5 } };
-  renderScores(); $("benchProg").style.width = "100%"; $("benchStatus").textContent = "Done.";
+  renderScores(); $("benchProgWrap").style.display = ""; $("benchProg").style.width = "100%"; $("benchStatus").textContent = "Done.";
 }, null);
 const shot = async (name) => { await p.evaluate(() => { window.scrollTo(0, 0); document.activeElement && document.activeElement.blur(); }); await p.waitForTimeout(400); await p.screenshot({ path: `docs/screenshots/${name}.png`, fullPage: true }); };
 await shot("benchmark", "#tab-bench");

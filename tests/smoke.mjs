@@ -160,7 +160,7 @@ try {
   const bad = await browser.newPage(); const badErrors = []; bad.on("pageerror", e => badErrors.push(e.message));
   await bad.addInitScript(() => { try { localStorage.setItem("ocgb_lastScores", JSON.stringify({ gpu: { gflops: "<img src=x onerror=window.PWNED=9>" }, multi: { score: 5, threads: "<b id=inj>x</b>" }, ram: 7 })); } catch(e) {} });
   await bad.goto(page_url); await bad.waitForTimeout(500);
-  check(badErrors.length === 0 && await bad.evaluate(() => !window.PWNED && !document.getElementById("inj") && $("scoreGrid").textContent.includes("CPU multi-core") && $("devInfo").textContent.includes("Browser")),
+  check(badErrors.length === 0 && await bad.evaluate(() => !window.PWNED && !document.getElementById("inj") && $("scoreGrid").textContent.includes("Multi-core") && $("devInfo").textContent.includes("Browser")),
     "damaged saved scores don't break the page" + (badErrors.length ? ": " + badErrors.join(" | ") : ""));
   await bad.evaluate(() => localStorage.removeItem("ocgb_lastScores")); await bad.close();
 
@@ -299,7 +299,45 @@ try {
   await sp.click("#themeBtn"); await sp.emulateMedia({ colorScheme: "dark" }); await theme(); await sp.emulateMedia({ colorScheme: "light" }); const t3 = await theme();
   check(t1 === "dark/dark" && t2 === "light/light" && t3 === "dark/dark", "theme follows the device until one is picked");
   check(await sp.evaluate(() => document.querySelector("header").offsetHeight <= 90 && document.documentElement.scrollWidth <= innerWidth), "phone header is compact and nothing overflows sideways");
+  // Phones: Run all is on the first screen, results are cards with a sort menu, and nothing overflows on any tab.
+  check(await sp.evaluate(() => { const b = $("runAll").getBoundingClientRect(); return b.bottom < 400 && getComputedStyle($("stopBench")).display === "none"; }), "Run all is on a phone's first screen, and Stop is hidden until a run");
+  check(await sp.evaluate(() => { const mk = (n, d, x) => Object.assign({ type: "benchmark", date: d, device: { name: n, os: "b", browser: "c" } }, x);
+    setResults([mk("A", "2026-03-02T00:00:00.000Z", { single: { score: 900 }, multi: { score: 5000, threads: 8 }, ram: { read: 20, write: 10, copy: 21, latency: 120 }, gpu: { gflops: 500, gbps: 20 } }), mk("B", "2026-03-01T00:00:00.000Z", { single: { score: 1200 } }),
+      { type: "stress", date: "2026-03-01T00:00:00.000Z", device: { name: "S" }, stress: { what: "both", secs: 300, cpuStart: 9000, cpuEnd: 80, gpuStart: 500, gpuEnd: 95 } }]);
+    let ok = true; for (const t of ["bench", "stress", "about", "results"]) { document.querySelector(`button[data-tab=${t}]`).click(); ok = ok && document.documentElement.scrollWidth <= innerWidth; }
+    const row = document.querySelector("#resTable tbody tr"), del = row.querySelector("[data-del]").getBoundingClientRect(), top = document.elementFromPoint(del.x + del.width/2, del.y + del.height/2);
+    const cards = getComputedStyle(row).display === "grid" && [...row.cells].every(c => c.getBoundingClientRect().right <= innerWidth) && !!top.closest("[data-del]");
+    const sel = document.querySelector("[data-sortsel=bench]"); sel.value = "single"; sel.onchange({ target: sel });
+    const first = () => document.querySelector("#resTable tbody tr b").textContent; const best = first(); document.querySelector("[data-sortrev=bench]").click();
+    return ok && cards && best === "B" && first() === "A"; }), "phone results are cards with working sort and delete buttons, and no tab overflows");
   await syd.close();
+  // Undo puts back a deleted result, including its place as baseline.
+  check(await page.evaluate(() => { const was = allResults(), mk = (n, d) => ({ type: "benchmark", date: d, device: { name: n, os: "b", browser: "c" }, single: { score: 900 } });
+    try { document.querySelector("button[data-tab=results]").click(); setResults([mk("A", "2026-03-02T00:00:00.000Z"), mk("B", "2026-03-01T00:00:00.000Z")]); setBaseline("2026-03-02T00:00:00.000Z|A"); renderResults();
+      document.querySelector('[data-del="0"]').click(); const gone = allResults().length === 1 && baselineKey === "" && $("toast").classList.contains("on");
+      $("undoDel").click(); return gone && allResults().length === 2 && allResults()[0].device.name === "A" && baselineKey.endsWith("|A") && !!document.querySelector("tr.base") && !$("toast").classList.contains("on"); }
+    finally { setBaseline(""); setResults(was); renderResults(); } }), "Undo restores a deleted result and its baseline");
+  // Scores say what they mean, and compare with the baseline once there is one.
+  check(await page.evaluate(() => { const was = allResults(), ls = lastScores; try { lastScores = { single: { score: 1930 }, ram: { read: 40, latency: 60 } }; setResults([{ type: "benchmark", date: "2026-03-01T00:00:00.000Z", device: { name: "<i id=inj2>Base" }, single: { score: 965 }, ram: { read: 20, latency: 120 } }]);
+      setBaseline(""); renderScores(); const a = $("scoreGrid").textContent.includes("1.9× the reference core"); setBaseline("2026-03-01T00:00:00.000Z|<i id=inj2>Base"); renderScores();
+      const p = [...document.querySelectorAll("#scoreGrid .rel")].map(e => e.textContent).join(); return a && p === "200%,200%,200%" && !document.getElementById("inj2"); }
+    finally { setBaseline(""); setResults(was); lastScores = ls; renderScores(); } }), "scores compare with the reference core, or with the baseline if one is set");
+  // The stress graph zooms in only when nothing fell below 50%, and says so.
+  check(await page.evaluate(() => { document.querySelector("button[data-tab=stress]").click(); const at = v => { stress = { cpu: Array(40).fill(100).concat(Array(20).fill(v)), gpu: [], elapsed: 60, dur: 60, what: "cpu" }; drawStress(); return $("chartScale").textContent; };
+    const mild = at(90), deep = at(30); stressSummary(true); const end = $("stressGrid").textContent.includes("CPU at end"); stressSummary(false); return mild.includes("starts at 50%") && deep === "" && end && $("stressGrid").textContent.includes("CPU now"); }), "stress graph zooms in for mild drops and shows the full scale for deep ones");
+  // Warning marks survive saving and importing, and software graphics is recognised (this test browser uses it).
+  check(await page.evaluate(() => { const c = cleanResult({ type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, slow: true, hidden: true, single: { score: 5 }, ram: { read: 5, latency: 9, reduced: true, slowRead: true }, gpu: { gflops: 1, gbps: 1, soft: true } });
+    const bad = cleanResult({ type: "benchmark", date: "2026-03-01T00:00:00Z", device: {}, slow: "<b>", single: { score: 5 } });
+    return flags(c).map(f => f[0]).join() === "tab was hidden,slow browser,software graphics,smaller RAM block,slow RAM read" && flags(bad).length === 0; }), "saved results keep their warning marks");
+  if (hasGpu) check(scores.gpu.soft === true, "software graphics is recognised");
+  // Slow mode: not flagged normally; flagged, warned about and saved when JavaScript optimisation is off.
+  check(await page.evaluate(() => { slowJs = null; return checkSlowJs() === false && $("slowWarn").style.display === "none"; }), "a normal browser isn't reported as slow");
+  const slowB = await chromium.launch({ executablePath: process.env.CHROME_PATH || "/usr/bin/google-chrome", args: ["--js-flags=--disable-optimizing-compilers"] });
+  try { const p = await slowB.newPage(); await p.goto(page_url); await p.waitForTimeout(1500);
+    check(await p.isVisible("#slowWarn"), "slow mode warning shows when JavaScript optimisation is off");
+    await p.evaluate(async () => { benchCpu = async () => ({ score: 40, int: 30, float: 70, mem: 40, threads: 1 }); await runBench("single"); });
+    check(await p.evaluate(() => allResults()[0].slow === true && $("benchNotes").textContent.includes("far too low")), "a slow mode result is marked when saved");
+  } finally { await slowB.close(); }
   check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
   check(requests.length === 0, "no network requests" + (requests.length ? ": " + requests.join(", ") : ""));
 

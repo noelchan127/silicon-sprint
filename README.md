@@ -6,7 +6,7 @@ A CPU, RAM and GPU benchmark, and a CPU and GPU stress test, that runs in any mo
 - **RAM:** read, write and copy speed (GB/s) and random-access latency (nanoseconds).
 - **GPU:** compute speed (GFLOPS) and memory copy speed (GB/s), using WebGPU.
 - **Stress test:** runs the CPU, the GPU or both flat out for 1 to 60 minutes, with a live graph that shows when the device slows itself down because of heat or power limits (throttling).
-- **Results:** saved in your browser, in tables you can sort by any column, with the best figures highlighted. Pick one device as a baseline to see every other result as a percentage of it. Export and import results to compare devices.
+- **Results:** saved in your browser, in tables you can sort by any column, with the best figures starred, and as cards on phones. Results affected by a slow browser setting, software graphics or a hidden tab are marked. Pick one device as a baseline to see every other result as a percentage of it. Export and import results to compare devices.
 
 ## Screenshots
 
@@ -32,7 +32,7 @@ The screenshots show example results.
 2. Double-click it to open it in your browser. Chrome or Edge are recommended.
 3. Close other apps, plug in laptops and phones, keep the tab visible, and press **Run all**.
 
-Scores are relative to this tool only (higher is better, except RAM latency, where lower is better). Compare devices using the same browser with the same settings: energy-saving modes can lower scores, and security settings that turn off JavaScript optimisation can cut CPU scores by 90% or more. The Benchmark tab lists where to find these settings.
+Scores are relative to this tool only (higher is better, except RAM latency, where lower is better). Compare devices using the same browser with the same settings: energy-saving modes can lower scores, and security settings that turn off JavaScript optimisation can cut CPU scores by 90% or more. The page warns you if JavaScript optimisation is off, and the Benchmark tab lists where to find these settings.
 
 ## Limits of a web page
 
